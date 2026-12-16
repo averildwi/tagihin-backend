@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -14,6 +13,10 @@ import {
   wibToday,
 } from '../common/helpers/date.helper.js';
 import { idrToString, parseIdr } from '../common/helpers/idr.helper.js';
+import {
+  generateInvoiceReference,
+  generateShareToken,
+} from '../common/helpers/invoice.helper.js';
 import { paginate } from '../common/helpers/paginate.helper.js';
 import { deriveMilestoneStatus } from '../milestones/milestone.helper.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -61,15 +64,6 @@ export type InvoiceDetailRow = Prisma.InvoiceGetPayload<{
 export type PublicInvoiceRow = Prisma.InvoiceGetPayload<{
   select: typeof publicInvoiceSelect;
 }>;
-
-export function generateShareToken(): string {
-  // 32 random bytes encode to exactly 43 base64url characters.
-  return randomBytes(32).toString('base64url');
-}
-
-export function generateInvoiceReference(): string {
-  return `INV-${randomBytes(6).toString('hex').toUpperCase()}`;
-}
 
 export function mapInvoiceSummary(invoice: InvoiceSummaryRow) {
   return {

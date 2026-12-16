@@ -19,6 +19,7 @@ import {
   MessageResponse,
   Paginated,
 } from '../common/interceptors/transform.interceptor.js';
+import { ApproveProposalDto } from './dto/approve-proposal.dto.js';
 import { QueryProposalsDto } from './dto/query-proposals.dto.js';
 import { ReviseProposalDto } from './dto/revise-proposal.dto.js';
 import { SkipProposalDto } from './dto/skip-proposal.dto.js';
@@ -65,6 +66,19 @@ export class ProposalsController {
       userId,
     );
     return new MessageResponse(proposal, 'Proposal revised');
+  }
+
+  @Post(':proposalId/approve')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ApiOperation({ summary: '[AUTH] Approve current proposal' })
+  async approve(
+    @Param('proposalId', ParseUUIDPipe) proposalId: string,
+    @Body() dto: ApproveProposalDto,
+    @CurrentUser('id') userId: string,
+  ) {
+    const result = await this.proposalsService.approve(proposalId, dto, userId);
+    return new MessageResponse(result, 'Proposal processed');
   }
 
   @Post(':proposalId/skip')

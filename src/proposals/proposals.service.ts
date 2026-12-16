@@ -10,12 +10,17 @@ import {
   parseDateOnly,
   wibToday,
 } from '../common/helpers/date.helper.js';
+import {
+  generateInvoiceReference,
+  generateShareToken,
+} from '../common/helpers/invoice.helper.js';
 import { idrToString } from '../common/helpers/idr.helper.js';
 import { paginate } from '../common/helpers/paginate.helper.js';
 import { deriveMilestoneStatus } from '../milestones/milestone.helper.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { WorkspacesService } from '../workspaces/workspaces.service.js';
 import { QueryProposalsDto } from './dto/query-proposals.dto.js';
+import { ApproveProposalDto } from './dto/approve-proposal.dto.js';
 import { ReviseProposalDto } from './dto/revise-proposal.dto.js';
 import { SkipProposalDto } from './dto/skip-proposal.dto.js';
 import {
@@ -91,6 +96,21 @@ const REMINDER_SUPPRESSING_STATUSES = [
   'FAILED',
   'UNCONFIRMED',
 ] as const;
+
+type ApprovalOutcome =
+  'APPROVED' | 'CANCELLED' | 'EXECUTED' | 'FAILED' | 'UNCONFIRMED';
+
+function outcomeForStatus(status: string): ApprovalOutcome {
+  if (
+    status === 'EXECUTED' ||
+    status === 'FAILED' ||
+    status === 'UNCONFIRMED' ||
+    status === 'CANCELLED'
+  ) {
+    return status;
+  }
+  return 'APPROVED';
+}
 
 function currentRevision(row: ProposalRow): ProposalRevisionRow | null {
   const revision = row.revisions.find(
@@ -1218,7 +1238,10 @@ export class ProposalsService {
     row: ProposalRow,
     facts: ProposalFact[],
   ): Promise<{
+    clientId: string;
+    clientName: string;
     clientEmail: string;
+    amountIdr: bigint;
     agreedDueOn: string | null;
     facts: ProposalFact[];
   } | null> {
@@ -1299,7 +1322,95 @@ export class ProposalsService {
       recipientEmail: client.email,
     });
     if (equivalenceKey !== row.equivalenceKey) return null;
-    return { clientEmail: client.email, agreedDueOn, facts: resolvedFacts };
+    return {
+      clientId: milestone.project.clientId,
+      clientName: client.displayName,
+      clientEmail: client.email,
+      amountIdr: milestone.amountIdr,
+      agreedDueOn,
+      facts: resolvedFacts,
+    };
+  }
+
+  private async validateSettlementMaterial(
+    tx: Prisma.TransactionClient,
+    workspaceId: string,
+    row: ProposalRow,
+    facts: ProposalFact[],
+  ): Promise<{ paymentId: string } | null> {
+    if (!row.invoiceId) return null;
+    const invoice = await tx.invoice.findUnique({
+      where: { id: row.invoiceId },
+      select: {
+        id: true,
+        reference: true,
+        amountIdr: true,
+        status: true,
+        clientId: true,
+        milestoneId: true,
+        client: { select: { workspaceId: true } },
+        payment: {
+          select: { id: true, source: true, status: true, amountIdr: true },
+        },
+      },
+    });
+    if (!invoice || invoice.client.workspaceId !== workspaceId) return null;
+    if (
+      invoice.status !== 'PAYMENT_REVIEW' ||
+      !invoice.payment ||
+      invoice.payment.status !== 'DETECTED' ||
+      invoice.payment.amountIdr !== invoice.amountIdr
+    ) {
+      return null;
+    }
+    const resolvedFacts = await this.resolveCandidateFacts(
+      tx,
+      workspaceId,
+      facts.map((fact) => ({ kind: fact.kind, recordId: fact.recordId })),
+    );
+    if (!resolvedFacts) return null;
+    if (
+      !resolvedFacts.some(
+        (fact) => fact.kind === 'INVOICE' && fact.recordId === invoice.id,
+      )
+    ) {
+      return null;
+    }
+    const normalizedFacts = [...resolvedFacts];
+    if (
+      !normalizedFacts.some(
+        (fact) =>
+          fact.kind === 'PAYMENT' && fact.recordId === invoice.payment?.id,
+      )
+    ) {
+      normalizedFacts.push({
+        kind: 'PAYMENT',
+        recordId: invoice.payment.id,
+        summary: `Payment ${invoice.payment.source} ${invoice.payment.status} (${idrToString(invoice.payment.amountIdr)} IDR)`,
+      });
+    }
+    const equivalenceKey = hashPayload({
+      type: 'SETTLE_PAYMENT',
+      target: { kind: 'INVOICE', id: invoice.id },
+      facts: normalizedFacts.map((fact) => ({
+        kind: fact.kind,
+        recordId: fact.recordId,
+      })),
+      invoice: {
+        reference: invoice.reference,
+        clientId: invoice.clientId,
+        milestoneId: invoice.milestoneId,
+        amountIdr: idrToString(invoice.amountIdr),
+      },
+      payment: {
+        id: invoice.payment.id,
+        source: invoice.payment.source,
+        status: invoice.payment.status,
+        amountIdr: idrToString(invoice.payment.amountIdr),
+      },
+    });
+    if (equivalenceKey !== row.equivalenceKey) return null;
+    return { paymentId: invoice.payment.id };
   }
 
   private async validateReminderMaterial(
@@ -1636,6 +1747,369 @@ export class ProposalsService {
       },
       { timeout: 20_000 },
     );
+  }
+
+  async approve(proposalId: string, dto: ApproveProposalDto, userId: string) {
+    const workspace = await this.workspaces.requireOwnedWorkspace(userId);
+    const initial = await this.prisma.proposal.findUnique({
+      where: { id: proposalId },
+      select: {
+        id: true,
+        workspaceId: true,
+        type: true,
+        milestoneId: true,
+        invoiceId: true,
+        status: true,
+        approvedVersion: true,
+      },
+    });
+    if (!initial) throw new NotFoundException('Proposal not found');
+    if (initial.workspaceId !== workspace.id) {
+      throw new ForbiddenException('Access denied');
+    }
+
+    if (initial.status !== 'PENDING') {
+      if (
+        initial.approvedVersion !== null &&
+        ['APPROVED', 'EXECUTED', 'FAILED', 'UNCONFIRMED', 'CANCELLED'].includes(
+          initial.status,
+        )
+      ) {
+        if (initial.approvedVersion !== dto.version) {
+          throw new BadRequestException('Proposal is no longer current');
+        }
+        const row = await this.prisma.proposal.findUniqueOrThrow({
+          where: { id: proposalId },
+          select: proposalSelect,
+        });
+        return {
+          proposal: mapProposal(row),
+          ...(row.invoiceId ? { invoiceId: row.invoiceId } : {}),
+          outcome: outcomeForStatus(row.status),
+        };
+      }
+      throw new BadRequestException('Invalid state');
+    }
+    if (!EXECUTABLE_TYPES.has(initial.type)) {
+      throw new BadRequestException('Invalid state');
+    }
+
+    const result = await this.prisma.$transaction(
+      async (tx) => {
+        if (initial.type === 'ISSUE_INVOICE') {
+          if (
+            !initial.milestoneId ||
+            !(await this.lockMilestone(tx, initial.milestoneId))
+          ) {
+            throw new BadRequestException('Proposal is no longer current');
+          }
+        } else {
+          if (
+            !initial.invoiceId ||
+            !(await this.lockInvoice(tx, initial.invoiceId))
+          ) {
+            throw new BadRequestException('Proposal is no longer current');
+          }
+        }
+        await this.lockProposalRow(tx, proposalId);
+        const row = await tx.proposal.findUnique({
+          where: { id: proposalId },
+          select: proposalSelect,
+        });
+        if (!row) throw new NotFoundException('Proposal not found');
+        if (row.workspaceId !== workspace.id) {
+          throw new ForbiddenException('Access denied');
+        }
+        if (row.status !== 'PENDING') {
+          if (
+            row.approvedVersion !== null &&
+            row.approvedVersion === dto.version &&
+            [
+              'APPROVED',
+              'EXECUTED',
+              'FAILED',
+              'UNCONFIRMED',
+              'CANCELLED',
+            ].includes(row.status)
+          ) {
+            return {
+              proposalRow: row,
+              invoiceId: row.invoiceId,
+              outcome: outcomeForStatus(row.status),
+              claimed: false,
+            };
+          }
+          if (
+            row.approvedVersion !== null &&
+            row.approvedVersion !== dto.version
+          ) {
+            throw new BadRequestException('Proposal is no longer current');
+          }
+          throw new BadRequestException('Invalid state');
+        }
+        if (row.currentVersion !== dto.version) {
+          throw new BadRequestException('Proposal is no longer current');
+        }
+        const previous = currentRevision(row);
+        if (!previous) {
+          throw new BadRequestException('Proposal is no longer current');
+        }
+        const storedFacts = parseFacts(previous.facts);
+
+        if (row.type === 'ISSUE_INVOICE') {
+          const material = await this.validateIssueMaterial(
+            tx,
+            workspace.id,
+            row,
+            storedFacts,
+          );
+          if (!material) {
+            throw new BadRequestException('Proposal is no longer current');
+          }
+          if (previous.recipientEmail !== material.clientEmail) {
+            throw new BadRequestException('Proposal is no longer current');
+          }
+          const dueOn = previous.dueOn ? formatDateOnly(previous.dueOn) : null;
+          if (!dueOn) {
+            throw new BadRequestException('Invalid state');
+          }
+          if (material.agreedDueOn !== null && dueOn !== material.agreedDueOn) {
+            throw new BadRequestException('Proposal is no longer current');
+          }
+          if (!previous.emailSubject || !previous.emailBody) {
+            throw new BadRequestException('Proposal is no longer current');
+          }
+          const expectedEligibility = computeEligibilityKey({
+            equivalenceKey: row.equivalenceKey,
+            dueOn,
+            recipientEmail: previous.recipientEmail,
+            emailSubject: previous.emailSubject,
+            emailBody: previous.emailBody,
+          });
+          if (expectedEligibility !== previous.eligibilityKey) {
+            throw new BadRequestException('Proposal is no longer current');
+          }
+
+          const invoice = await tx.invoice.create({
+            data: {
+              clientId: material.clientId,
+              milestoneId: row.milestoneId,
+              reference: generateInvoiceReference(),
+              shareToken: generateShareToken(),
+              issuerName: workspace.displayName,
+              clientName: material.clientName,
+              amountIdr: material.amountIdr,
+              dueOn: parseDateOnly(dueOn),
+              status: 'OPEN',
+            },
+            select: { id: true },
+          });
+          const now = new Date();
+          const claimed = await tx.proposal.updateMany({
+            where: {
+              id: proposalId,
+              status: 'PENDING',
+              currentVersion: dto.version,
+              approvedVersion: null,
+            },
+            data: {
+              status: 'APPROVED',
+              approvedById: userId,
+              approvedAt: now,
+              approvedVersion: dto.version,
+              dispatchClaimedAt: now,
+              invoiceId: invoice.id,
+            },
+          });
+          if (claimed.count !== 1) {
+            throw new BadRequestException('Proposal is no longer current');
+          }
+          await tx.auditEvent.create({
+            data: {
+              workspaceId: workspace.id,
+              proposalId,
+              actorUserId: userId,
+              actorKind: 'OWNER',
+              action: 'PROPOSAL_APPROVED',
+              version: dto.version,
+              outcome: 'APPROVED',
+            },
+            select: { id: true },
+          });
+          const updated = await tx.proposal.findUniqueOrThrow({
+            where: { id: proposalId },
+            select: proposalSelect,
+          });
+          return {
+            proposalRow: updated,
+            invoiceId: invoice.id,
+            outcome: 'APPROVED' as const,
+            claimed: true,
+          };
+        }
+
+        if (row.type === 'SEND_REMINDER') {
+          const material = await this.validateReminderMaterial(
+            tx,
+            workspace.id,
+            row,
+            storedFacts,
+          );
+          if (!material) {
+            throw new BadRequestException('Proposal is no longer current');
+          }
+          if (previous.recipientEmail !== material.clientEmail) {
+            throw new BadRequestException('Proposal is no longer current');
+          }
+          if (!previous.emailSubject || !previous.emailBody) {
+            throw new BadRequestException('Proposal is no longer current');
+          }
+          const expectedEligibility = computeEligibilityKey({
+            equivalenceKey: row.equivalenceKey,
+            dueOn: null,
+            recipientEmail: previous.recipientEmail,
+            emailSubject: previous.emailSubject,
+            emailBody: previous.emailBody,
+          });
+          if (expectedEligibility !== previous.eligibilityKey) {
+            throw new BadRequestException('Proposal is no longer current');
+          }
+          const now = new Date();
+          const claimed = await tx.proposal.updateMany({
+            where: {
+              id: proposalId,
+              status: 'PENDING',
+              currentVersion: dto.version,
+              approvedVersion: null,
+            },
+            data: {
+              status: 'APPROVED',
+              approvedById: userId,
+              approvedAt: now,
+              approvedVersion: dto.version,
+              dispatchClaimedAt: now,
+            },
+          });
+          if (claimed.count !== 1) {
+            throw new BadRequestException('Proposal is no longer current');
+          }
+          await tx.auditEvent.create({
+            data: {
+              workspaceId: workspace.id,
+              proposalId,
+              actorUserId: userId,
+              actorKind: 'OWNER',
+              action: 'PROPOSAL_APPROVED',
+              version: dto.version,
+              outcome: 'APPROVED',
+            },
+            select: { id: true },
+          });
+          const updated = await tx.proposal.findUniqueOrThrow({
+            where: { id: proposalId },
+            select: proposalSelect,
+          });
+          return {
+            proposalRow: updated,
+            invoiceId: row.invoiceId,
+            outcome: 'APPROVED' as const,
+            claimed: true,
+          };
+        }
+
+        const material = await this.validateSettlementMaterial(
+          tx,
+          workspace.id,
+          row,
+          storedFacts,
+        );
+        if (!material || !row.invoiceId) {
+          throw new BadRequestException('Proposal is no longer current');
+        }
+        const now = new Date();
+        const claimed = await tx.proposal.updateMany({
+          where: {
+            id: proposalId,
+            status: 'PENDING',
+            currentVersion: dto.version,
+            approvedVersion: null,
+          },
+          data: {
+            status: 'APPROVED',
+            approvedById: userId,
+            approvedAt: now,
+            approvedVersion: dto.version,
+          },
+        });
+        if (claimed.count !== 1) {
+          throw new BadRequestException('Proposal is no longer current');
+        }
+        const invoiceTransition = await tx.invoice.updateMany({
+          where: { id: row.invoiceId, status: 'PAYMENT_REVIEW' },
+          data: { status: 'PAID' },
+        });
+        if (invoiceTransition.count !== 1) {
+          throw new BadRequestException('Proposal is no longer current');
+        }
+        const paymentTransition = await tx.payment.updateMany({
+          where: { id: material.paymentId, status: 'DETECTED' },
+          data: { status: 'RECORDED', recordedAt: now, recordedById: userId },
+        });
+        if (paymentTransition.count !== 1) {
+          throw new BadRequestException('Proposal is no longer current');
+        }
+        const executed = await tx.proposal.updateMany({
+          where: {
+            id: proposalId,
+            status: 'APPROVED',
+            approvedVersion: dto.version,
+          },
+          data: { status: 'EXECUTED' },
+        });
+        if (executed.count !== 1) {
+          throw new BadRequestException('Proposal is no longer current');
+        }
+        await tx.auditEvent.createMany({
+          data: [
+            {
+              workspaceId: workspace.id,
+              proposalId,
+              actorUserId: userId,
+              actorKind: 'OWNER',
+              action: 'PROPOSAL_APPROVED',
+              version: dto.version,
+              outcome: 'APPROVED',
+            },
+            {
+              workspaceId: workspace.id,
+              proposalId,
+              actorUserId: userId,
+              actorKind: 'OWNER',
+              action: 'PROPOSAL_EXECUTED',
+              version: dto.version,
+              outcome: 'EXECUTED',
+            },
+          ],
+        });
+        const updated = await tx.proposal.findUniqueOrThrow({
+          where: { id: proposalId },
+          select: proposalSelect,
+        });
+        return {
+          proposalRow: updated,
+          invoiceId: row.invoiceId,
+          outcome: 'EXECUTED' as const,
+          claimed: true,
+        };
+      },
+      { timeout: 20_000, maxWait: 5_000 },
+    );
+
+    return {
+      proposal: mapProposal(result.proposalRow),
+      ...(result.invoiceId ? { invoiceId: result.invoiceId } : {}),
+      outcome: result.outcome,
+    };
   }
 
   async findOne(proposalId: string, userId: string) {
