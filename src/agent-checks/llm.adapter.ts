@@ -8,7 +8,7 @@ import {
   type LlmTransport,
 } from './llm-transport.js';
 
-const LLM_URL = 'https://api.openai.com/v1/chat/completions';
+const LLM_URL = 'https://api.tokenrouter.com/v1/chat/completions';
 const LLM_TIMEOUT_MS = 20_000;
 
 export class LlmUnavailableError extends Error {}
