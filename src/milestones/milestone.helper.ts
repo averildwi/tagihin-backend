@@ -11,11 +11,12 @@ export const milestoneSelect = {
   progressCondition: true,
   progressConfirmedAt: true,
   agreedDueOn: true,
+  invoice: { select: { id: true } },
 } satisfies Prisma.MilestoneSelect;
 
 export type MilestoneRow = Prisma.MilestoneGetPayload<{
   select: typeof milestoneSelect;
-}> & { invoice?: { id: string } | null };
+}>;
 
 export type MilestoneStatus = 'BLOCKED' | 'READY' | 'INVOICED';
 

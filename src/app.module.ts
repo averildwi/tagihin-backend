@@ -12,6 +12,7 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
 import { ClientsModule } from './clients/clients.module.js';
 import { ProjectsModule } from './projects/projects.module.js';
 import { MilestonesModule } from './milestones/milestones.module.js';
+import { InvoicesModule } from './invoices/invoices.module.js';
 
 @Module({
   imports: [
@@ -24,6 +25,7 @@ import { MilestonesModule } from './milestones/milestones.module.js';
     ClientsModule,
     ProjectsModule,
     MilestonesModule,
+    InvoicesModule,
   ],
   controllers: [AppController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }, AppService],

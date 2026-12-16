@@ -22,6 +22,12 @@ enum MilestoneTrigger {
   PROGRESS
 }
 
+enum InvoiceStatus {
+  OPEN
+  PAYMENT_REVIEW
+  PAID
+}
+
 model User {
   id              String     @id @default(uuid()) @db.Uuid
   email           String     @unique
@@ -58,6 +64,7 @@ model Client {
   updatedAt   DateTime  @updatedAt
   workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
   projects    Project[]
+  invoices    Invoice[]
 
   @@index([workspaceId, createdAt, id])
   @@map("clients")
@@ -89,7 +96,28 @@ model Milestone {
   createdAt           DateTime         @default(now())
   updatedAt           DateTime         @updatedAt
   project             Project          @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  invoice             Invoice?
 
   @@index([projectId, createdAt, id])
   @@map("milestones")
+}
+
+model Invoice {
+  id          String        @id @default(uuid()) @db.Uuid
+  clientId    String        @db.Uuid
+  milestoneId String?       @unique @db.Uuid
+  reference   String        @unique
+  shareToken  String        @unique
+  issuerName  String
+  clientName  String
+  amountIdr   BigInt
+  dueOn       DateTime      @db.Date
+  status      InvoiceStatus @default(OPEN)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  client      Client        @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  milestone   Milestone?    @relation(fields: [milestoneId], references: [id], onDelete: Restrict)
+
+  @@index([clientId, status, dueOn, id])
+  @@map("invoices")
 }
