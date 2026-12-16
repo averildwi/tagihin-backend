@@ -28,6 +28,16 @@ enum InvoiceStatus {
   PAID
 }
 
+enum PaymentSource {
+  XENDIT_TEST
+  MANUAL_TRANSFER
+}
+
+enum PaymentStatus {
+  DETECTED
+  RECORDED
+}
+
 model User {
   id              String     @id @default(uuid()) @db.Uuid
   email           String     @unique
@@ -39,6 +49,7 @@ model User {
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
   workspace       Workspace?
+  recordedPayments Payment[]
 
   @@map("users")
 }
@@ -117,7 +128,26 @@ model Invoice {
   updatedAt   DateTime      @updatedAt
   client      Client        @relation(fields: [clientId], references: [id], onDelete: Restrict)
   milestone   Milestone?    @relation(fields: [milestoneId], references: [id], onDelete: Restrict)
+  payment     Payment?
 
   @@index([clientId, status, dueOn, id])
   @@map("invoices")
+}
+
+model Payment {
+  id           String        @id @default(uuid()) @db.Uuid
+  invoiceId    String        @unique @db.Uuid
+  recordedById String?       @db.Uuid
+  source       PaymentSource
+  status       PaymentStatus
+  amountIdr    BigInt
+  paidAt       DateTime
+  recordedAt   DateTime?
+  bankReference String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  invoice      Invoice       @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  recordedBy   User?         @relation(fields: [recordedById], references: [id], onDelete: Restrict)
+
+  @@map("payments")
 }
