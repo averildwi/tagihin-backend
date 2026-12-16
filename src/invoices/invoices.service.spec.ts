@@ -8,11 +8,9 @@ import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import type { Mock } from 'vitest';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { QrService } from '../payments/xendit/qr.service.js';
 import { WorkspacesService } from '../workspaces/workspaces.service.js';
-import {
-  InvoicesService,
-  publicInvoiceSelect,
-} from './invoices.service.js';
+import { InvoicesService, publicInvoiceSelect } from './invoices.service.js';
 
 describe('InvoicesService', () => {
   let service: InvoicesService;
@@ -27,6 +25,7 @@ describe('InvoicesService', () => {
     $transaction: Mock;
   };
   let workspaces: { requireOwnedWorkspace: Mock };
+  let qrService: { isQrAvailable: Mock };
   let tx: {
     $queryRaw: Mock;
     milestone: { findUnique: Mock };
@@ -58,6 +57,7 @@ describe('InvoicesService', () => {
         .fn()
         .mockResolvedValue({ id: 'ws-1', displayName: 'Demo Workspace' }),
     };
+    qrService = { isQrAvailable: vi.fn().mockResolvedValue(true) };
     const moduleRef = await Test.createTestingModule({
       providers: [
         InvoicesService,
@@ -69,6 +69,7 @@ describe('InvoicesService', () => {
             getOrThrow: () => 'https://tagihin.test/',
           },
         },
+        { provide: QrService, useValue: qrService },
       ],
     }).compile();
     service = moduleRef.get(InvoicesService);
@@ -99,9 +100,9 @@ describe('InvoicesService', () => {
     it('rejects a missing client without writing', async () => {
       prisma.client.findUnique.mockResolvedValue(null);
 
-      await expect(
-        service.createOneOff(dto, 'user-1'),
-      ).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.createOneOff(dto, 'user-1')).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
       expect(prisma.invoice.create).not.toHaveBeenCalled();
     });
 
@@ -112,9 +113,9 @@ describe('InvoicesService', () => {
         workspaceId: 'ws-other',
       });
 
-      await expect(
-        service.createOneOff(dto, 'user-1'),
-      ).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(service.createOneOff(dto, 'user-1')).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
       expect(prisma.invoice.create).not.toHaveBeenCalled();
     });
 
@@ -285,9 +286,7 @@ describe('InvoicesService', () => {
         dueOn: '2027-01-05',
         status: 'OPEN',
         statusLabel: null,
-        paymentOptions: [
-          { channel: 'QRIS', testMode: true, available: true },
-        ],
+        paymentOptions: [{ channel: 'QRIS', testMode: true, available: true }],
       });
     });
 

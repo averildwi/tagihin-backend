@@ -38,6 +38,14 @@ enum PaymentStatus {
   RECORDED
 }
 
+enum QrStatus {
+  CREATING
+  ACTIVE
+  EXPIRED
+  UNAVAILABLE
+  UNCONFIRMED
+}
+
 model User {
   id              String     @id @default(uuid()) @db.Uuid
   email           String     @unique
@@ -129,9 +137,27 @@ model Invoice {
   client      Client        @relation(fields: [clientId], references: [id], onDelete: Restrict)
   milestone   Milestone?    @relation(fields: [milestoneId], references: [id], onDelete: Restrict)
   payment     Payment?
+  qrRequests  QrRequest[]
 
   @@index([clientId, status, dueOn, id])
   @@map("invoices")
+}
+
+model QrRequest {
+  id                String    @id @default(uuid()) @db.Uuid
+  invoiceId         String    @db.Uuid
+  merchantReference String    @unique
+  providerRequestId String?   @unique
+  status            QrStatus
+  qrString          String?
+  expiresAt         DateTime?
+  quarantinedAt     DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  invoice           Invoice   @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@index([invoiceId, createdAt, id])
+  @@map("qr_requests")
 }
 
 model Payment {

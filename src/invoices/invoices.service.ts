@@ -21,6 +21,7 @@ import { WorkspacesService } from '../workspaces/workspaces.service.js';
 import { CreateInvoiceDto } from './dto/create-invoice.dto.js';
 import { QueryInvoicesDto } from './dto/query-invoices.dto.js';
 import { IssueInvoiceDto } from '../milestones/dto/issue-invoice.dto.js';
+import { QrService } from '../payments/xendit/qr.service.js';
 
 export const invoiceSelect = {
   id: true,
@@ -39,6 +40,7 @@ export const invoiceDetailSelect = {
 } satisfies Prisma.InvoiceSelect;
 
 export const publicInvoiceSelect = {
+  id: true,
   reference: true,
   issuerName: true,
   clientName: true,
@@ -87,6 +89,7 @@ export class InvoicesService {
     private readonly prisma: PrismaService,
     private readonly workspaces: WorkspacesService,
     private readonly config: ConfigService,
+    private readonly qrService: QrService,
   ) {}
 
   buildShareUrl(shareToken: string): string {
@@ -279,6 +282,10 @@ export class InvoicesService {
     });
     if (!invoice) throw new NotFoundException('Link not found');
 
+    const qrAvailable =
+      invoice.status === 'OPEN'
+        ? await this.qrService.isQrAvailable(invoice)
+        : false;
     return {
       reference: invoice.reference,
       issuerName: invoice.issuerName,
@@ -293,7 +300,13 @@ export class InvoicesService {
           : null,
       paymentOptions:
         invoice.status === 'OPEN'
-          ? [{ channel: 'QRIS' as const, testMode: true, available: true }]
+          ? [
+              {
+                channel: 'QRIS' as const,
+                testMode: true,
+                available: qrAvailable,
+              },
+            ]
           : [],
     };
   }
