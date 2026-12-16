@@ -280,7 +280,10 @@ export class ActionQueuesService {
           return idA < idB ? -1 : idA > idB ? 1 : 0;
         });
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+        timeout: 20_000,
+      },
     );
 
     const filtered = query.kind

@@ -70,66 +70,69 @@ export class PaymentsService {
   ) {
     const workspace = await this.workspaces.requireOwnedWorkspace(userId);
 
-    return this.prisma.$transaction(async (tx) => {
-      const locked = await tx.$queryRaw<{ id: string }[]>`
+    return this.prisma.$transaction(
+      async (tx) => {
+        const locked = await tx.$queryRaw<{ id: string }[]>`
         SELECT "id" FROM "invoices"
         WHERE "id" = CAST(${invoiceId} AS uuid)
         FOR UPDATE
       `;
-      if (locked.length === 0) {
-        throw new NotFoundException('Invoice not found');
-      }
+        if (locked.length === 0) {
+          throw new NotFoundException('Invoice not found');
+        }
 
-      const invoice = await tx.invoice.findUnique({
-        where: { id: invoiceId },
-        select: {
-          id: true,
-          status: true,
-          amountIdr: true,
-          milestoneId: true,
-          client: { select: { workspaceId: true } },
-        },
-      });
-      if (!invoice) throw new NotFoundException('Invoice not found');
-      if (invoice.client.workspaceId !== workspace.id) {
-        throw new ForbiddenException('Access denied');
-      }
-      if (invoice.status !== 'OPEN') {
-        throw new BadRequestException('Invalid state');
-      }
-      if (parseIdr(dto.amountIdr) !== invoice.amountIdr) {
-        throw new BadRequestException('Invalid state');
-      }
+        const invoice = await tx.invoice.findUnique({
+          where: { id: invoiceId },
+          select: {
+            id: true,
+            status: true,
+            amountIdr: true,
+            milestoneId: true,
+            client: { select: { workspaceId: true } },
+          },
+        });
+        if (!invoice) throw new NotFoundException('Invoice not found');
+        if (invoice.client.workspaceId !== workspace.id) {
+          throw new ForbiddenException('Access denied');
+        }
+        if (invoice.status !== 'OPEN') {
+          throw new BadRequestException('Invalid state');
+        }
+        if (parseIdr(dto.amountIdr) !== invoice.amountIdr) {
+          throw new BadRequestException('Invalid state');
+        }
 
-      const transitioned = await tx.invoice.updateMany({
-        where: { id: invoice.id, status: 'OPEN' },
-        data: { status: 'PAID' },
-      });
-      if (transitioned.count !== 1) {
-        throw new BadRequestException('Invalid state');
-      }
+        const transitioned = await tx.invoice.updateMany({
+          where: { id: invoice.id, status: 'OPEN' },
+          data: { status: 'PAID' },
+        });
+        if (transitioned.count !== 1) {
+          throw new BadRequestException('Invalid state');
+        }
 
-      const payment = await tx.payment.create({
-        data: {
-          invoiceId: invoice.id,
-          recordedById: userId,
-          source: 'MANUAL_TRANSFER',
-          status: 'RECORDED',
-          amountIdr: invoice.amountIdr,
-          paidAt: new Date(dto.paidAt),
-          recordedAt: new Date(),
-          bankReference: dto.bankReference ?? null,
-        },
-        select: paymentSelect,
-      });
-      await this.proposals.cancelInvoiceCollectionProposalsTx(
-        tx,
-        workspace.id,
-        invoice.id,
-        invoice.milestoneId,
-      );
-      return mapPayment(payment);
-    });
+        const payment = await tx.payment.create({
+          data: {
+            invoiceId: invoice.id,
+            recordedById: userId,
+            source: 'MANUAL_TRANSFER',
+            status: 'RECORDED',
+            amountIdr: invoice.amountIdr,
+            paidAt: new Date(dto.paidAt),
+            recordedAt: new Date(),
+            bankReference: dto.bankReference ?? null,
+          },
+          select: paymentSelect,
+        });
+        await this.proposals.cancelInvoiceCollectionProposalsTx(
+          tx,
+          workspace.id,
+          invoice.id,
+          invoice.milestoneId,
+        );
+        return mapPayment(payment);
+      },
+      { timeout: 20_000 },
+    );
   }
 
   async findAll(query: QueryPaymentsDto, userId: string) {
@@ -168,188 +171,191 @@ export class PaymentsService {
     const now = new Date();
 
     try {
-      await this.prisma.$transaction(async (tx) => {
-        const reservation = await tx.qrRequest.findUnique({
-          where: { merchantReference: facts.merchantReference },
-          select: { id: true, invoiceId: true },
-        });
+      await this.prisma.$transaction(
+        async (tx) => {
+          const reservation = await tx.qrRequest.findUnique({
+            where: { merchantReference: facts.merchantReference },
+            select: { id: true, invoiceId: true },
+          });
 
-        let lockedInvoice: {
-          id: string;
-          status: string;
-          amountIdr: bigint;
-          milestoneId: string | null;
-          workspaceId: string;
-          payment: { id: string } | null;
-        } | null = null;
-        if (reservation) {
-          const locked = await tx.$queryRaw<{ id: string }[]>`
+          let lockedInvoice: {
+            id: string;
+            status: string;
+            amountIdr: bigint;
+            milestoneId: string | null;
+            workspaceId: string;
+            payment: { id: string } | null;
+          } | null = null;
+          if (reservation) {
+            const locked = await tx.$queryRaw<{ id: string }[]>`
             SELECT "id" FROM "invoices"
             WHERE "id" = CAST(${reservation.invoiceId} AS uuid)
             FOR UPDATE
           `;
-          if (locked.length > 0) {
-            lockedInvoice = await tx.invoice
-              .findUnique({
-                where: { id: reservation.invoiceId },
-                select: {
-                  id: true,
-                  status: true,
-                  amountIdr: true,
-                  milestoneId: true,
-                  client: { select: { workspaceId: true } },
-                  payment: { select: { id: true } },
-                },
-              })
-              .then((row) =>
-                row
-                  ? {
-                      id: row.id,
-                      status: row.status,
-                      amountIdr: row.amountIdr,
-                      milestoneId: row.milestoneId,
-                      workspaceId: row.client.workspaceId,
-                      payment: row.payment,
-                    }
-                  : null,
-              );
+            if (locked.length > 0) {
+              lockedInvoice = await tx.invoice
+                .findUnique({
+                  where: { id: reservation.invoiceId },
+                  select: {
+                    id: true,
+                    status: true,
+                    amountIdr: true,
+                    milestoneId: true,
+                    client: { select: { workspaceId: true } },
+                    payment: { select: { id: true } },
+                  },
+                })
+                .then((row) =>
+                  row
+                    ? {
+                        id: row.id,
+                        status: row.status,
+                        amountIdr: row.amountIdr,
+                        milestoneId: row.milestoneId,
+                        workspaceId: row.client.workspaceId,
+                        payment: row.payment,
+                      }
+                    : null,
+                );
+            }
           }
-        }
 
-        const replay = await tx.paymentEvent.findUnique({
-          where: {
-            eventType_providerPaymentId_captureFingerprint: {
-              eventType: facts.event,
-              providerPaymentId: facts.providerPaymentId,
-              captureFingerprint: fingerprint,
-            },
-          },
-          select: { id: true },
-        });
-        if (replay) return;
-
-        const qrRequest = reservation
-          ? await tx.qrRequest.findUnique({
-              where: { id: reservation.id },
-              select: {
-                id: true,
-                providerRequestId: true,
-                quarantinedAt: true,
+          const replay = await tx.paymentEvent.findUnique({
+            where: {
+              eventType_providerPaymentId_captureFingerprint: {
+                eventType: facts.event,
+                providerPaymentId: facts.providerPaymentId,
+                captureFingerprint: fingerprint,
               },
-            })
-          : null;
-
-        const captureAmountIdr =
-          facts.captures.length === 1
-            ? eligibleProviderAmount(facts.captures[0]?.captureAmount)
-            : null;
-
-        let result:
-          | 'DEFERRED'
-          | 'MATCHED'
-          | 'MISMATCHED'
-          | 'UNMATCHED'
-          | 'IGNORED'
-          | 'RECONCILIATION_REQUIRED';
-
-        if (!qrRequest) {
-          result =
-            facts.event === XenditWebhookEvent.PAYMENT_CAPTURE
-              ? 'UNMATCHED'
-              : 'IGNORED';
-        } else if (facts.event !== XenditWebhookEvent.PAYMENT_CAPTURE) {
-          result = 'IGNORED';
-        } else if (qrRequest.quarantinedAt) {
-          result = 'RECONCILIATION_REQUIRED';
-        } else if (
-          qrRequest.providerRequestId &&
-          qrRequest.providerRequestId !== facts.providerRequestId
-        ) {
-          await tx.qrRequest.updateMany({
-            where: { id: qrRequest.id, quarantinedAt: null },
-            data: { quarantinedAt: now },
-          });
-          result = 'RECONCILIATION_REQUIRED';
-        } else if (!lockedInvoice) {
-          result = 'RECONCILIATION_REQUIRED';
-        } else {
-          const eligibility = evaluateCaptureEligibility(facts, {
-            businessId,
-            amountIdr: lockedInvoice.amountIdr,
-          });
-          if (!eligibility.qualifies) {
-            result = 'MISMATCHED';
-          } else if (!qrRequest.providerRequestId) {
-            result = 'DEFERRED';
-          } else if (
-            lockedInvoice.status !== 'OPEN' ||
-            lockedInvoice.payment !== null
-          ) {
-            result = 'RECONCILIATION_REQUIRED';
-          } else {
-            result = 'MATCHED';
-          }
-        }
-
-        if (result === 'MATCHED' && lockedInvoice) {
-          const transitioned = await tx.invoice.updateMany({
-            where: { id: lockedInvoice.id, status: 'OPEN' },
-            data: { status: 'PAYMENT_REVIEW' },
-          });
-          if (transitioned.count !== 1) {
-            result = 'RECONCILIATION_REQUIRED';
-          }
-        }
-
-        const event = await tx.paymentEvent.create({
-          data: {
-            qrRequestId: qrRequest?.id ?? null,
-            eventType: facts.event,
-            providerPaymentId: facts.providerPaymentId,
-            providerRequestId: facts.providerRequestId,
-            merchantReference: facts.merchantReference,
-            captureFingerprint: fingerprint,
-            captureAmountIdr,
-            currency: facts.currency,
-            result,
-            providerCreatedAt: new Date(facts.created),
-            verificationFacts: facts as unknown as Prisma.InputJsonValue,
-            nextCheckAt:
-              result === 'DEFERRED' ? new Date(now.getTime() + 60_000) : null,
-          },
-          select: { id: true },
-        });
-
-        if (result === 'MATCHED' && lockedInvoice) {
-          const capture = facts.captures[0];
-          await tx.payment.create({
-            data: {
-              invoiceId: lockedInvoice.id,
-              eventId: event.id,
-              providerPaymentId: facts.providerPaymentId,
-              source: 'XENDIT_TEST',
-              status: 'DETECTED',
-              amountIdr: lockedInvoice.amountIdr,
-              paidAt: new Date(capture.captureTimestamp),
-              recordedAt: null,
-              recordedById: null,
-              bankReference: null,
             },
             select: { id: true },
           });
-          await this.proposals.cancelInvoiceCollectionProposalsTx(
-            tx,
-            lockedInvoice.workspaceId,
-            lockedInvoice.id,
-            lockedInvoice.milestoneId,
-          );
-          await this.proposals.ensureSettlementProposalTx(
-            tx,
-            lockedInvoice.workspaceId,
-            lockedInvoice.id,
-          );
-        }
-      });
+          if (replay) return;
+
+          const qrRequest = reservation
+            ? await tx.qrRequest.findUnique({
+                where: { id: reservation.id },
+                select: {
+                  id: true,
+                  providerRequestId: true,
+                  quarantinedAt: true,
+                },
+              })
+            : null;
+
+          const captureAmountIdr =
+            facts.captures.length === 1
+              ? eligibleProviderAmount(facts.captures[0]?.captureAmount)
+              : null;
+
+          let result:
+            | 'DEFERRED'
+            | 'MATCHED'
+            | 'MISMATCHED'
+            | 'UNMATCHED'
+            | 'IGNORED'
+            | 'RECONCILIATION_REQUIRED';
+
+          if (!qrRequest) {
+            result =
+              facts.event === XenditWebhookEvent.PAYMENT_CAPTURE
+                ? 'UNMATCHED'
+                : 'IGNORED';
+          } else if (facts.event !== XenditWebhookEvent.PAYMENT_CAPTURE) {
+            result = 'IGNORED';
+          } else if (qrRequest.quarantinedAt) {
+            result = 'RECONCILIATION_REQUIRED';
+          } else if (
+            qrRequest.providerRequestId &&
+            qrRequest.providerRequestId !== facts.providerRequestId
+          ) {
+            await tx.qrRequest.updateMany({
+              where: { id: qrRequest.id, quarantinedAt: null },
+              data: { quarantinedAt: now },
+            });
+            result = 'RECONCILIATION_REQUIRED';
+          } else if (!lockedInvoice) {
+            result = 'RECONCILIATION_REQUIRED';
+          } else {
+            const eligibility = evaluateCaptureEligibility(facts, {
+              businessId,
+              amountIdr: lockedInvoice.amountIdr,
+            });
+            if (!eligibility.qualifies) {
+              result = 'MISMATCHED';
+            } else if (!qrRequest.providerRequestId) {
+              result = 'DEFERRED';
+            } else if (
+              lockedInvoice.status !== 'OPEN' ||
+              lockedInvoice.payment !== null
+            ) {
+              result = 'RECONCILIATION_REQUIRED';
+            } else {
+              result = 'MATCHED';
+            }
+          }
+
+          if (result === 'MATCHED' && lockedInvoice) {
+            const transitioned = await tx.invoice.updateMany({
+              where: { id: lockedInvoice.id, status: 'OPEN' },
+              data: { status: 'PAYMENT_REVIEW' },
+            });
+            if (transitioned.count !== 1) {
+              result = 'RECONCILIATION_REQUIRED';
+            }
+          }
+
+          const event = await tx.paymentEvent.create({
+            data: {
+              qrRequestId: qrRequest?.id ?? null,
+              eventType: facts.event,
+              providerPaymentId: facts.providerPaymentId,
+              providerRequestId: facts.providerRequestId,
+              merchantReference: facts.merchantReference,
+              captureFingerprint: fingerprint,
+              captureAmountIdr,
+              currency: facts.currency,
+              result,
+              providerCreatedAt: new Date(facts.created),
+              verificationFacts: facts as unknown as Prisma.InputJsonValue,
+              nextCheckAt:
+                result === 'DEFERRED' ? new Date(now.getTime() + 60_000) : null,
+            },
+            select: { id: true },
+          });
+
+          if (result === 'MATCHED' && lockedInvoice) {
+            const capture = facts.captures[0];
+            await tx.payment.create({
+              data: {
+                invoiceId: lockedInvoice.id,
+                eventId: event.id,
+                providerPaymentId: facts.providerPaymentId,
+                source: 'XENDIT_TEST',
+                status: 'DETECTED',
+                amountIdr: lockedInvoice.amountIdr,
+                paidAt: new Date(capture.captureTimestamp),
+                recordedAt: null,
+                recordedById: null,
+                bankReference: null,
+              },
+              select: { id: true },
+            });
+            await this.proposals.cancelInvoiceCollectionProposalsTx(
+              tx,
+              lockedInvoice.workspaceId,
+              lockedInvoice.id,
+              lockedInvoice.milestoneId,
+            );
+            await this.proposals.ensureSettlementProposalTx(
+              tx,
+              lockedInvoice.workspaceId,
+              lockedInvoice.id,
+            );
+          }
+        },
+        { timeout: 20_000 },
+      );
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&

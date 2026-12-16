@@ -136,91 +136,94 @@ export class InvoicesService {
   ) {
     const workspace = await this.workspaces.requireOwnedWorkspace(userId);
 
-    return this.prisma.$transaction(async (tx) => {
-      // Cross-entity lock order starts at the milestone: serializes billing and
-      // prevents duplicate invoices for the same milestone.
-      const locked = await tx.$queryRaw<{ id: string }[]>`
+    return this.prisma.$transaction(
+      async (tx) => {
+        // Cross-entity lock order starts at the milestone: serializes billing and
+        // prevents duplicate invoices for the same milestone.
+        const locked = await tx.$queryRaw<{ id: string }[]>`
         SELECT "id" FROM "milestones"
         WHERE "id" = CAST(${milestoneId} AS uuid)
         FOR UPDATE
       `;
-      if (locked.length === 0) {
-        throw new NotFoundException('Milestone not found');
-      }
+        if (locked.length === 0) {
+          throw new NotFoundException('Milestone not found');
+        }
 
-      const milestone = await tx.milestone.findUnique({
-        where: { id: milestoneId },
-        select: {
-          id: true,
-          amountIdr: true,
-          trigger: true,
-          readyOn: true,
-          progressConfirmedAt: true,
-          agreedDueOn: true,
-          invoice: { select: { id: true } },
-          project: {
-            select: {
-              clientId: true,
-              client: { select: { displayName: true, workspaceId: true } },
+        const milestone = await tx.milestone.findUnique({
+          where: { id: milestoneId },
+          select: {
+            id: true,
+            amountIdr: true,
+            trigger: true,
+            readyOn: true,
+            progressConfirmedAt: true,
+            agreedDueOn: true,
+            invoice: { select: { id: true } },
+            project: {
+              select: {
+                clientId: true,
+                client: { select: { displayName: true, workspaceId: true } },
+              },
             },
           },
-        },
-      });
-      if (!milestone) throw new NotFoundException('Milestone not found');
-      if (milestone.project.client.workspaceId !== workspace.id) {
-        throw new ForbiddenException('Access denied');
-      }
-      if (milestone.invoice) {
-        throw new ConflictException('Milestone already billed');
-      }
+        });
+        if (!milestone) throw new NotFoundException('Milestone not found');
+        if (milestone.project.client.workspaceId !== workspace.id) {
+          throw new ForbiddenException('Access denied');
+        }
+        if (milestone.invoice) {
+          throw new ConflictException('Milestone already billed');
+        }
 
-      const ready =
-        deriveMilestoneStatus(
-          {
-            trigger: milestone.trigger,
-            readyOn: milestone.readyOn,
-            progressConfirmedAt: milestone.progressConfirmedAt,
-            invoice: null,
+        const ready =
+          deriveMilestoneStatus(
+            {
+              trigger: milestone.trigger,
+              readyOn: milestone.readyOn,
+              progressConfirmedAt: milestone.progressConfirmedAt,
+              invoice: null,
+            },
+            wibToday(),
+          ) === 'READY';
+        if (!ready) throw new BadRequestException('Invalid state');
+
+        let dueOn: Date;
+        if (milestone.agreedDueOn) {
+          const agreed = formatDateOnly(milestone.agreedDueOn);
+          if (dto.dueOn !== undefined && dto.dueOn !== agreed) {
+            throw new BadRequestException('Invalid state');
+          }
+          dueOn = milestone.agreedDueOn;
+        } else {
+          if (dto.dueOn === undefined) {
+            throw new BadRequestException('Invalid state');
+          }
+          dueOn = parseDateOnly(dto.dueOn);
+        }
+
+        const invoice = await tx.invoice.create({
+          data: {
+            clientId: milestone.project.clientId,
+            milestoneId: milestone.id,
+            reference: generateInvoiceReference(),
+            shareToken: generateShareToken(),
+            issuerName: workspace.displayName,
+            clientName: milestone.project.client.displayName,
+            amountIdr: milestone.amountIdr,
+            dueOn,
+            status: 'OPEN',
           },
-          wibToday(),
-        ) === 'READY';
-      if (!ready) throw new BadRequestException('Invalid state');
-
-      let dueOn: Date;
-      if (milestone.agreedDueOn) {
-        const agreed = formatDateOnly(milestone.agreedDueOn);
-        if (dto.dueOn !== undefined && dto.dueOn !== agreed) {
-          throw new BadRequestException('Invalid state');
-        }
-        dueOn = milestone.agreedDueOn;
-      } else {
-        if (dto.dueOn === undefined) {
-          throw new BadRequestException('Invalid state');
-        }
-        dueOn = parseDateOnly(dto.dueOn);
-      }
-
-      const invoice = await tx.invoice.create({
-        data: {
-          clientId: milestone.project.clientId,
-          milestoneId: milestone.id,
-          reference: generateInvoiceReference(),
-          shareToken: generateShareToken(),
-          issuerName: workspace.displayName,
-          clientName: milestone.project.client.displayName,
-          amountIdr: milestone.amountIdr,
-          dueOn,
-          status: 'OPEN',
-        },
-        select: invoiceDetailSelect,
-      });
-      await this.proposals.cancelMilestoneProposalsTx(
-        tx,
-        workspace.id,
-        milestone.id,
-      );
-      return this.mapInvoiceDetail(invoice);
-    });
+          select: invoiceDetailSelect,
+        });
+        await this.proposals.cancelMilestoneProposalsTx(
+          tx,
+          workspace.id,
+          milestone.id,
+        );
+        return this.mapInvoiceDetail(invoice);
+      },
+      { timeout: 20_000 },
+    );
   }
 
   async findAll(query: QueryInvoicesDto, userId: string) {

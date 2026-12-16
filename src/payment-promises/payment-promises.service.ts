@@ -50,54 +50,57 @@ export class PaymentPromisesService {
   ) {
     const workspace = await this.workspaces.requireOwnedWorkspace(userId);
 
-    return this.prisma.$transaction(async (tx) => {
-      const locked = await tx.$queryRaw<{ id: string }[]>`
+    return this.prisma.$transaction(
+      async (tx) => {
+        const locked = await tx.$queryRaw<{ id: string }[]>`
         SELECT "id" FROM "invoices"
         WHERE "id" = CAST(${invoiceId} AS uuid)
         FOR UPDATE
       `;
-      if (locked.length === 0) {
-        throw new NotFoundException('Invoice not found');
-      }
+        if (locked.length === 0) {
+          throw new NotFoundException('Invoice not found');
+        }
 
-      const invoice = await tx.invoice.findUnique({
-        where: { id: invoiceId },
-        select: {
-          id: true,
-          client: { select: { workspaceId: true } },
-        },
-      });
-      if (!invoice) throw new NotFoundException('Invoice not found');
-      if (invoice.client.workspaceId !== workspace.id) {
-        throw new ForbiddenException('Access denied');
-      }
+        const invoice = await tx.invoice.findUnique({
+          where: { id: invoiceId },
+          select: {
+            id: true,
+            client: { select: { workspaceId: true } },
+          },
+        });
+        if (!invoice) throw new NotFoundException('Invoice not found');
+        if (invoice.client.workspaceId !== workspace.id) {
+          throw new ForbiddenException('Access denied');
+        }
 
-      const promise = await tx.paymentPromise.create({
-        data: {
-          invoiceId: invoice.id,
-          promisedOn: parseDateOnly(dto.promisedOn),
-          note: dto.note ?? null,
-        },
-        select: paymentPromiseSelect,
-      });
-      await tx.auditEvent.create({
-        data: {
-          workspaceId: workspace.id,
-          proposalId: null,
-          actorUserId: userId,
-          actorKind: 'OWNER',
-          action: 'PAYMENT_PROMISE_RECORDED',
-          version: null,
-          outcome: null,
-        },
-        select: { id: true },
-      });
-      await this.proposals.cancelInvoiceReminderProposalsTx(
-        tx,
-        workspace.id,
-        invoice.id,
-      );
-      return mapPaymentPromise(promise);
-    });
+        const promise = await tx.paymentPromise.create({
+          data: {
+            invoiceId: invoice.id,
+            promisedOn: parseDateOnly(dto.promisedOn),
+            note: dto.note ?? null,
+          },
+          select: paymentPromiseSelect,
+        });
+        await tx.auditEvent.create({
+          data: {
+            workspaceId: workspace.id,
+            proposalId: null,
+            actorUserId: userId,
+            actorKind: 'OWNER',
+            action: 'PAYMENT_PROMISE_RECORDED',
+            version: null,
+            outcome: null,
+          },
+          select: { id: true },
+        });
+        await this.proposals.cancelInvoiceReminderProposalsTx(
+          tx,
+          workspace.id,
+          invoice.id,
+        );
+        return mapPaymentPromise(promise);
+      },
+      { timeout: 20_000 },
+    );
   }
 }

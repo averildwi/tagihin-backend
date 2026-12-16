@@ -22,53 +22,56 @@ export class MilestonesService {
   async confirmProgress(milestoneId: string, userId: string) {
     const workspace = await this.workspaces.requireOwnedWorkspace(userId);
 
-    return this.prisma.$transaction(async (tx) => {
-      // Proposal admission and manual billing share the milestone lock.
-      const locked = await tx.$queryRaw<{ id: string }[]>`
+    return this.prisma.$transaction(
+      async (tx) => {
+        // Proposal admission and manual billing share the milestone lock.
+        const locked = await tx.$queryRaw<{ id: string }[]>`
         SELECT "id" FROM "milestones"
         WHERE "id" = CAST(${milestoneId} AS uuid)
         FOR UPDATE
       `;
-      if (locked.length === 0) {
-        throw new NotFoundException('Milestone not found');
-      }
+        if (locked.length === 0) {
+          throw new NotFoundException('Milestone not found');
+        }
 
-      const milestone = await tx.milestone.findUnique({
-        where: { id: milestoneId },
-        select: {
-          ...milestoneSelect,
-          project: {
-            select: {
-              client: { select: { workspaceId: true } },
+        const milestone = await tx.milestone.findUnique({
+          where: { id: milestoneId },
+          select: {
+            ...milestoneSelect,
+            project: {
+              select: {
+                client: { select: { workspaceId: true } },
+              },
             },
           },
-        },
-      });
-      if (!milestone) throw new NotFoundException('Milestone not found');
-      if (milestone.project.client.workspaceId !== workspace.id) {
-        throw new ForbiddenException('Access denied');
-      }
-      if (milestone.trigger !== MilestoneTrigger.PROGRESS) {
-        throw new BadRequestException('Invalid state');
-      }
+        });
+        if (!milestone) throw new NotFoundException('Milestone not found');
+        if (milestone.project.client.workspaceId !== workspace.id) {
+          throw new ForbiddenException('Access denied');
+        }
+        if (milestone.trigger !== MilestoneTrigger.PROGRESS) {
+          throw new BadRequestException('Invalid state');
+        }
 
-      // Conditional first confirmation: a repeat or parallel request cannot overwrite it.
-      await tx.milestone.updateMany({
-        where: { id: milestone.id, progressConfirmedAt: null },
-        data: { progressConfirmedAt: new Date() },
-      });
-      await this.proposals.cancelMilestoneProposalsTx(
-        tx,
-        workspace.id,
-        milestone.id,
-      );
+        // Conditional first confirmation: a repeat or parallel request cannot overwrite it.
+        await tx.milestone.updateMany({
+          where: { id: milestone.id, progressConfirmedAt: null },
+          data: { progressConfirmedAt: new Date() },
+        });
+        await this.proposals.cancelMilestoneProposalsTx(
+          tx,
+          workspace.id,
+          milestone.id,
+        );
 
-      const updated = await tx.milestone.findUnique({
-        where: { id: milestone.id },
-        select: milestoneSelect,
-      });
-      if (!updated) throw new NotFoundException('Milestone not found');
-      return mapMilestone(updated, wibToday());
-    });
+        const updated = await tx.milestone.findUnique({
+          where: { id: milestone.id },
+          select: milestoneSelect,
+        });
+        if (!updated) throw new NotFoundException('Milestone not found');
+        return mapMilestone(updated, wibToday());
+      },
+      { timeout: 20_000 },
+    );
   }
 }
