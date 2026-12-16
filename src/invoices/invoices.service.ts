@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -11,9 +12,11 @@ import {
   parseDateOnly,
 } from '../common/helpers/date.helper.js';
 import { idrToString, parseIdr } from '../common/helpers/idr.helper.js';
+import { paginate } from '../common/helpers/paginate.helper.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { WorkspacesService } from '../workspaces/workspaces.service.js';
 import { CreateInvoiceDto } from './dto/create-invoice.dto.js';
+import { QueryInvoicesDto } from './dto/query-invoices.dto.js';
 
 export const invoiceSelect = {
   id: true,
@@ -31,12 +34,25 @@ export const invoiceDetailSelect = {
   shareToken: true,
 } satisfies Prisma.InvoiceSelect;
 
+export const publicInvoiceSelect = {
+  reference: true,
+  issuerName: true,
+  clientName: true,
+  amountIdr: true,
+  dueOn: true,
+  status: true,
+} satisfies Prisma.InvoiceSelect;
+
 export type InvoiceSummaryRow = Prisma.InvoiceGetPayload<{
   select: typeof invoiceSelect;
 }>;
 
 export type InvoiceDetailRow = Prisma.InvoiceGetPayload<{
   select: typeof invoiceDetailSelect;
+}>;
+
+export type PublicInvoiceRow = Prisma.InvoiceGetPayload<{
+  select: typeof publicInvoiceSelect;
 }>;
 
 export function generateShareToken(): string {
@@ -108,5 +124,84 @@ export class InvoicesService {
       select: invoiceDetailSelect,
     });
     return this.mapInvoiceDetail(invoice);
+  }
+
+  async findAll(query: QueryInvoicesDto, userId: string) {
+    const workspace = await this.workspaces.requireOwnedWorkspace(userId);
+    if (query.dueFrom && query.dueTo && query.dueFrom > query.dueTo) {
+      throw new BadRequestException('Invalid due date range');
+    }
+
+    const where: Prisma.InvoiceWhereInput = {
+      client: { workspaceId: workspace.id },
+    };
+    if (query.clientId) where.clientId = query.clientId;
+    if (query.status) where.status = query.status;
+    if (query.dueFrom || query.dueTo) {
+      where.dueOn = {};
+      if (query.dueFrom) where.dueOn.gte = parseDateOnly(query.dueFrom);
+      if (query.dueTo) where.dueOn.lte = parseDateOnly(query.dueTo);
+    }
+
+    const [data, total] = await this.prisma.$transaction([
+      this.prisma.invoice.findMany({
+        where,
+        select: invoiceSelect,
+        skip: query.skip,
+        take: query.limit,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      }),
+      this.prisma.invoice.count({ where }),
+    ]);
+
+    return paginate(
+      data.map(mapInvoiceSummary),
+      total,
+      query.page,
+      query.limit,
+    );
+  }
+
+  async findOne(invoiceId: string, userId: string) {
+    const workspace = await this.workspaces.requireOwnedWorkspace(userId);
+    const row = await this.prisma.invoice.findUnique({
+      where: { id: invoiceId },
+      select: {
+        ...invoiceDetailSelect,
+        client: { select: { workspaceId: true } },
+      },
+    });
+    if (!row) throw new NotFoundException('Invoice not found');
+    if (row.client.workspaceId !== workspace.id) {
+      throw new ForbiddenException('Access denied');
+    }
+    const { client: _client, ...invoice } = row;
+    return this.mapInvoiceDetail(invoice);
+  }
+
+  async findPublic(token: string) {
+    const invoice = await this.prisma.invoice.findUnique({
+      where: { shareToken: token },
+      select: publicInvoiceSelect,
+    });
+    if (!invoice) throw new NotFoundException('Link not found');
+
+    return {
+      reference: invoice.reference,
+      issuerName: invoice.issuerName,
+      clientName: invoice.clientName,
+      amountIdr: idrToString(invoice.amountIdr),
+      currency: 'IDR' as const,
+      dueOn: formatDateOnly(invoice.dueOn),
+      status: invoice.status,
+      statusLabel:
+        invoice.status === 'PAYMENT_REVIEW'
+          ? 'Pembayaran terdeteksi, sedang ditinjau'
+          : null,
+      paymentOptions:
+        invoice.status === 'OPEN'
+          ? [{ channel: 'QRIS' as const, testMode: true, available: true }]
+          : [],
+    };
   }
 }
