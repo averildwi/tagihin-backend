@@ -1,14 +1,8 @@
 import type { Request } from 'express';
+import type { Role } from '../../../generated/prisma/client.js';
 
-/**
- * Role names accepted by @Roles(). This placeholder union keeps typos from
- * compiling until the schema has a role enum. Once it does, derive it from
- * Prisma instead:
- *
- *   import type { Role } from '../../../generated/prisma/client.js';
- *   export type RoleName = Role;
- */
-export type RoleName = 'ADMIN' | 'USER';
+/** Role names accepted by @Roles(), derived from the Prisma enum so a typo does not compile. */
+export type RoleName = Role;
 
 /**
  * Type of the User primary key. Keep `string` for uuid/cuid ids, change it to
@@ -23,10 +17,15 @@ export interface AuthUser {
   role: RoleName;
 }
 
-/** Claims signed into the access token. */
+/**
+ * Claims signed into the access token. Only for sign/verify: request.user is
+ * always AuthUser. `tv` is User.tokenVersion at sign time. No `role`: it is
+ * read from the database on every request.
+ */
 export interface JwtPayload {
   sub: UserId;
   email: string;
+  tv: number;
 }
 
 /** Express request after JwtAuthGuard ran. `user` is absent on public routes. */
