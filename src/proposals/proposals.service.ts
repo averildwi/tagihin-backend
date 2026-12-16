@@ -23,6 +23,7 @@ import { QueryProposalsDto } from './dto/query-proposals.dto.js';
 import { ApproveProposalDto } from './dto/approve-proposal.dto.js';
 import { ReviseProposalDto } from './dto/revise-proposal.dto.js';
 import { SkipProposalDto } from './dto/skip-proposal.dto.js';
+import { EmailHandoffService } from './email-handoff.service.js';
 import {
   type AgentCandidate,
   type ProposalFact,
@@ -153,6 +154,7 @@ export class ProposalsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly workspaces: WorkspacesService,
+    private readonly emailHandoff: EmailHandoffService,
   ) {}
 
   async admitCandidate(
@@ -2105,10 +2107,25 @@ export class ProposalsService {
       { timeout: 20_000, maxWait: 5_000 },
     );
 
+    let outcome: ApprovalOutcome = result.outcome;
+    let row = result.proposalRow;
+    if (
+      result.claimed &&
+      (initial.type === 'ISSUE_INVOICE' || initial.type === 'SEND_REMINDER')
+    ) {
+      outcome = await this.emailHandoff.dispatchApproved(
+        proposalId,
+        dto.version,
+      );
+      row = await this.prisma.proposal.findUniqueOrThrow({
+        where: { id: proposalId },
+        select: proposalSelect,
+      });
+    }
     return {
-      proposal: mapProposal(result.proposalRow),
+      proposal: mapProposal(row),
       ...(result.invoiceId ? { invoiceId: result.invoiceId } : {}),
-      outcome: result.outcome,
+      outcome,
     };
   }
 

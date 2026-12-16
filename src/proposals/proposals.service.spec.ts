@@ -9,6 +9,7 @@ import {
   SHARE_URL_PLACEHOLDER,
 } from './proposal.helper.js';
 import { ProposalsService } from './proposals.service.js';
+import { EmailHandoffService } from './email-handoff.service.js';
 
 const milestoneId = '11111111-1111-4111-8111-111111111111';
 const invoiceId = '22222222-2222-4222-8222-222222222222';
@@ -87,6 +88,10 @@ describe('ProposalsService.admitCandidate', () => {
         {
           provide: WorkspacesService,
           useValue: { requireOwnedWorkspace: vi.fn() },
+        },
+        {
+          provide: EmailHandoffService,
+          useValue: { dispatchApproved: vi.fn() },
         },
       ],
     }).compile();

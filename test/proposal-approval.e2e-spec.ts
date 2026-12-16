@@ -5,25 +5,55 @@ import type { App } from 'supertest/types.js';
 import { HashingService } from '../src/common/hashing/hashing.service.js';
 import { parseDateOnly } from '../src/common/helpers/date.helper.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { RESEND_TRANSPORT } from '../src/proposals/resend-transport.js';
+import type {
+  ResendHttpRequest,
+  ResendHttpResponse,
+  ResendTransport,
+} from '../src/proposals/resend-transport.js';
 import { ProposalsService } from '../src/proposals/proposals.service.js';
 import { createApp } from './utils/create-app.js';
 import { nextIp, provisionOwner, signIn } from './utils/fixtures.js';
+
+class RecordingResendTransport implements ResendTransport {
+  calls: ResendHttpRequest[] = [];
+  handler: (request: ResendHttpRequest) => ResendHttpResponse = () => ({
+    status: 200,
+    body: { id: 'email-1' },
+  });
+
+  send(request: ResendHttpRequest): Promise<ResendHttpResponse> {
+    this.calls.push(request);
+    return Promise.resolve(this.handler(request));
+  }
+}
 
 describe('Proposal approval (e2e, real database)', () => {
   let app: NestExpressApplication;
   let prisma: PrismaService;
   let hashing: HashingService;
   let proposals: ProposalsService;
+  let resend: RecordingResendTransport;
   let http: App;
   const prefix = 'proposal-approval-e2e-';
 
   beforeAll(async () => {
-    ({ app } = await createApp());
+    resend = new RecordingResendTransport();
+    ({ app } = await createApp((builder) =>
+      builder.overrideProvider(RESEND_TRANSPORT).useValue(resend),
+    ));
     app.set('trust proxy', 1);
     prisma = app.get(PrismaService);
     hashing = app.get(HashingService);
     proposals = app.get(ProposalsService);
     http = app.getHttpServer();
+  });
+
+  let emailCounter = 0;
+  beforeEach(() => {
+    resend.calls = [];
+    resend.handler = () =>
+      Promise.resolve({ status: 200, body: { id: `email-${++emailCounter}` } });
   });
 
   afterAll(async () => {
@@ -152,10 +182,10 @@ describe('Proposal approval (e2e, real database)', () => {
       };
     };
     expect(body.message).toBe('Proposal processed');
-    expect(body.data.outcome).toBe('APPROVED');
+    expect(body.data.outcome).toBe('EXECUTED');
     expect(body.data.proposal).toMatchObject({
       id: created.proposalId,
-      status: 'APPROVED',
+      status: 'EXECUTED',
       version: 2,
       invoiceId: body.data.invoiceId,
       approvedById: expect.any(String),
@@ -198,12 +228,28 @@ describe('Proposal approval (e2e, real database)', () => {
       },
     });
     expect(proposal).toMatchObject({
-      status: 'APPROVED',
+      status: 'EXECUTED',
       invoiceId: body.data.invoiceId,
       approvedById: expect.any(String),
       approvedVersion: 2,
       dispatchClaimedAt: expect.any(Date),
     });
+    expect(resend.calls).toHaveLength(1);
+    const sent = JSON.parse(resend.calls[0]?.body ?? '{}') as {
+      from: string;
+      to: string[];
+      subject: string;
+      text: string;
+    };
+    expect(sent.to).toEqual(['studio@example.test']);
+    expect(sent.subject).toEqual(expect.any(String));
+    expect(sent.text).toContain(
+      `http://localhost:3000/invoices/${invoices[0]?.shareToken}`,
+    );
+    expect(sent.text).not.toContain('{{shareUrl}}');
+    expect(resend.calls[0]?.headers['Idempotency-Key']).toBe(
+      `tagihin-proposal-${created.proposalId}-v2`,
+    );
 
     const replay = await approve(token, created.proposalId, {
       version: 2,
@@ -211,10 +257,11 @@ describe('Proposal approval (e2e, real database)', () => {
     expect(replay.body).toMatchObject({
       data: {
         invoiceId: body.data.invoiceId,
-        outcome: 'APPROVED',
-        proposal: { status: 'APPROVED', invoiceId: body.data.invoiceId },
+        outcome: 'EXECUTED',
+        proposal: { status: 'EXECUTED', invoiceId: body.data.invoiceId },
       },
     });
+    expect(resend.calls).toHaveLength(1);
     await approve(token, created.proposalId, { version: 1 }).expect(400);
     expect(
       await prisma.invoice.count({ where: { milestoneId: milestone.id } }),
@@ -322,7 +369,7 @@ describe('Proposal approval (e2e, real database)', () => {
     ).toBe(1);
   });
 
-  it('approves a reminder without creating an invoice and cancels an approved-unsent reminder when payment wins', async () => {
+  it('approves a reminder without creating an invoice and finalizes the email outcome once', async () => {
     const { workspace, client, token } = await ownerWithData();
     const invoice = await prisma.invoice.create({
       data: {
@@ -351,35 +398,19 @@ describe('Proposal approval (e2e, real database)', () => {
     }).expect(200);
     expect(approved.body).toMatchObject({
       data: {
-        outcome: 'APPROVED',
+        outcome: 'EXECUTED',
         invoiceId: invoice.id,
-        proposal: { status: 'APPROVED' },
+        proposal: { status: 'EXECUTED' },
       },
     });
     expect(await prisma.invoice.count()).toBe(invoiceCountBefore);
-
-    await request(http)
-      .post(`/api/invoices/${invoice.id}/record-transfer`)
-      .set('X-Forwarded-For', nextIp())
-      .set('Authorization', `Bearer ${token}`)
-      .send({
-        amountIdr: '1800000',
-        paidAt: '2027-01-04T14:12:00+07:00',
-      })
-      .expect(200);
-
-    expect(
-      await prisma.proposal.findUniqueOrThrow({
-        where: { id: reminder.proposalId },
-        select: { status: true },
-      }),
-    ).toEqual({ status: 'CANCELLED' });
-
+    expect(resend.calls).toHaveLength(1);
     const replay = await approve(token, reminder.proposalId, {
       version: 1,
     }).expect(200);
     expect(replay.body).toMatchObject({
-      data: { outcome: 'CANCELLED', proposal: { status: 'CANCELLED' } },
+      data: { outcome: 'EXECUTED', proposal: { status: 'EXECUTED' } },
     });
+    expect(resend.calls).toHaveLength(1);
   });
 });
