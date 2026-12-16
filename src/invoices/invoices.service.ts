@@ -272,7 +272,36 @@ export class InvoicesService {
       throw new ForbiddenException('Access denied');
     }
     const { client: _client, ...invoice } = row;
-    return this.mapInvoiceDetail(invoice);
+    const reconciliation = await this.findReconciliation(invoice.id);
+    return { ...this.mapInvoiceDetail(invoice), reconciliation };
+  }
+
+  private async findReconciliation(invoiceId: string) {
+    const event = await this.prisma.paymentEvent.findFirst({
+      where: {
+        qrRequest: { invoiceId },
+        result: { in: ['DEFERRED', 'RECONCILIATION_REQUIRED'] },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: {
+        id: true,
+        createdAt: true,
+        result: true,
+        qrRequest: { select: { quarantinedAt: true } },
+      },
+    });
+    if (!event) return null;
+    const reason = event.qrRequest?.quarantinedAt
+      ? 'Payment reference conflict requires review'
+      : event.result === 'DEFERRED'
+        ? 'Payment confirmation is being reconciled'
+        : 'Payment evidence requires review';
+    return {
+      eventId: event.id,
+      createdAt: event.createdAt.toISOString(),
+      reconciliationStatus: 'NEEDS_REVIEW' as const,
+      reason,
+    };
   }
 
   async findPublic(token: string) {

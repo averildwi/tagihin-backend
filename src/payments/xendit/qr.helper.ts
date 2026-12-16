@@ -41,3 +41,54 @@ export function formatQrInstructions(qrString: string, expiresAt: Date) {
     expiresAt: expiresAt.toISOString(),
   };
 }
+
+export function snapshotMatchesExpected(
+  snapshot: {
+    paymentRequestId: string;
+    businessId: string;
+    referenceId: string;
+    type: string;
+    country: string;
+    currency: string;
+    requestAmount: number;
+    captureMethod: string;
+    channelCode: string;
+  },
+  expected: {
+    businessId: string;
+    referenceId: string;
+    providerRequestId: string;
+    amountIdr: bigint;
+  },
+): boolean {
+  const amount = eligibleProviderAmount(snapshot.requestAmount);
+  return (
+    snapshot.paymentRequestId === expected.providerRequestId &&
+    snapshot.businessId === expected.businessId &&
+    snapshot.referenceId === expected.referenceId &&
+    snapshot.type === 'PAY' &&
+    snapshot.country === 'ID' &&
+    snapshot.currency === 'IDR' &&
+    snapshot.channelCode === 'QRIS' &&
+    snapshot.captureMethod === 'AUTOMATIC' &&
+    amount !== null &&
+    amount === expected.amountIdr
+  );
+}
+
+export function deriveRecoveredQrStatus(
+  snapshot: {
+    status: string;
+    expiresAt: Date | null;
+  },
+  now: Date,
+): 'ACTIVE' | 'EXPIRED' | 'UNAVAILABLE' {
+  if (snapshot.status === 'EXPIRED') return 'EXPIRED';
+  if (snapshot.status === 'CANCELED' || snapshot.status === 'FAILED') {
+    return 'UNAVAILABLE';
+  }
+  if (snapshot.expiresAt && snapshot.expiresAt.getTime() <= now.getTime()) {
+    return 'EXPIRED';
+  }
+  return 'ACTIVE';
+}

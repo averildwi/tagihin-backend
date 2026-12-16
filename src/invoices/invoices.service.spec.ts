@@ -22,6 +22,7 @@ describe('InvoicesService', () => {
       count: Mock;
       findUnique: Mock;
     };
+    paymentEvent: { findFirst: Mock };
     $transaction: Mock;
   };
   let workspaces: { requireOwnedWorkspace: Mock };
@@ -46,6 +47,7 @@ describe('InvoicesService', () => {
         count: vi.fn(),
         findUnique: vi.fn(),
       },
+      paymentEvent: { findFirst: vi.fn() },
       $transaction: vi.fn((arg: unknown) =>
         typeof arg === 'function'
           ? (arg as (client: typeof tx) => Promise<unknown>)(tx)
@@ -249,6 +251,7 @@ describe('InvoicesService', () => {
         ...invoiceRow(),
         client: { workspaceId: 'ws-1' },
       });
+      prisma.paymentEvent.findFirst.mockResolvedValue(null);
 
       const result = await service.findOne('invoice-1', 'user-1');
 
@@ -257,6 +260,30 @@ describe('InvoicesService', () => {
       );
       expect(result).not.toHaveProperty('client');
       expect(result).not.toHaveProperty('shareToken');
+      expect(result.reconciliation).toBeNull();
+    });
+
+    it('projects only safe reconciliation fields for a correlated event', async () => {
+      prisma.invoice.findUnique.mockResolvedValue({
+        ...invoiceRow(),
+        client: { workspaceId: 'ws-1' },
+      });
+      prisma.paymentEvent.findFirst.mockResolvedValue({
+        id: 'event-1',
+        createdAt: new Date('2027-01-04T07:12:23.731Z'),
+        result: 'RECONCILIATION_REQUIRED',
+        qrRequest: { quarantinedAt: null },
+      });
+
+      const result = await service.findOne('invoice-1', 'user-1');
+
+      expect(result.reconciliation).toEqual({
+        eventId: 'event-1',
+        createdAt: '2027-01-04T07:12:23.731Z',
+        reconciliationStatus: 'NEEDS_REVIEW',
+        reason: 'Payment evidence requires review',
+      });
+      expect(JSON.stringify(result.reconciliation)).not.toContain('provider');
     });
   });
 
