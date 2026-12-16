@@ -17,6 +17,7 @@ import { PaymentsModule } from './payments/payments.module.js';
 import { IncomeSummariesModule } from './income-summaries/income-summaries.module.js';
 import { ProposalsModule } from './proposals/proposals.module.js';
 import { PaymentPromisesModule } from './payment-promises/payment-promises.module.js';
+import { AgentChecksModule } from './agent-checks/agent-checks.module.js';
 
 @Module({
   imports: [
@@ -34,6 +35,7 @@ import { PaymentPromisesModule } from './payment-promises/payment-promises.modul
     IncomeSummariesModule,
     ProposalsModule,
     PaymentPromisesModule,
+    AgentChecksModule,
   ],
   controllers: [AppController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }, AppService],

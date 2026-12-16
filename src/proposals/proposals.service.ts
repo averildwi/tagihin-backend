@@ -194,18 +194,17 @@ export class ProposalsService {
     candidates: AgentCandidate[],
     actorKind = 'AGENT',
   ): Promise<{ proposalCount: number; discardedStaleCount: number }> {
-    let proposalCount = 0;
-    let discardedStaleCount = 0;
-    for (const candidate of candidates) {
-      const result = await this.admitCandidate(
-        workspaceId,
-        candidate,
-        actorKind,
-      );
-      if (result.status === 'created') proposalCount += 1;
-      if (result.status === 'stale') discardedStaleCount += 1;
-    }
-    return { proposalCount, discardedStaleCount };
+    const results = await Promise.all(
+      candidates.map((candidate) =>
+        this.admitCandidate(workspaceId, candidate, actorKind),
+      ),
+    );
+    return {
+      proposalCount: results.filter((result) => result.status === 'created')
+        .length,
+      discardedStaleCount: results.filter((result) => result.status === 'stale')
+        .length,
+    };
   }
 
   private async lockMilestone(
