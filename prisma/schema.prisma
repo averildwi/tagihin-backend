@@ -170,6 +170,7 @@ model Invoice {
   client      Client        @relation(fields: [clientId], references: [id], onDelete: Restrict)
   milestone   Milestone?    @relation(fields: [milestoneId], references: [id], onDelete: Restrict)
   payment     Payment?
+  promises    PaymentPromise[]
   qrRequests  QrRequest[]
   proposals   Proposal[]
 
@@ -242,6 +243,19 @@ model Payment {
   recordedBy        User?          @relation(fields: [recordedById], references: [id], onDelete: Restrict)
 
   @@map("payments")
+}
+
+model PaymentPromise {
+  id         String   @id @default(uuid()) @db.Uuid
+  invoiceId  String   @db.Uuid
+  promisedOn DateTime @db.Date
+  note       String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  invoice    Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@index([invoiceId, createdAt, id])
+  @@map("payment_promises")
 }
 
 model Proposal {

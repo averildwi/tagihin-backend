@@ -282,6 +282,7 @@ describe('ProposalsService.admitCandidate', () => {
       dueOn: new Date('2020-01-05T00:00:00.000Z'),
       status: 'OPEN',
       payment: null,
+      promises: [],
       client: {
         displayName: 'Studio Demo',
         email: 'studio@example.test',

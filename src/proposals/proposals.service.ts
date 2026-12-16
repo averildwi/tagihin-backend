@@ -328,7 +328,20 @@ export class ProposalsService {
       };
     }
     if (kind === 'PAYMENT_PROMISE') {
-      return null;
+      const row = await tx.paymentPromise.findUnique({
+        where: { id: recordId },
+        select: {
+          id: true,
+          promisedOn: true,
+          invoice: { select: { client: { select: { workspaceId: true } } } },
+        },
+      });
+      if (!row || row.invoice.client.workspaceId !== workspaceId) return null;
+      return {
+        kind: 'PAYMENT_PROMISE',
+        recordId: row.id,
+        summary: `Payment promise for ${formatDateOnly(row.promisedOn)}`,
+      };
     }
     return null;
   }
@@ -554,6 +567,11 @@ export class ProposalsService {
         client: {
           select: { displayName: true, email: true, workspaceId: true },
         },
+        promises: {
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          take: 1,
+          select: { id: true, promisedOn: true },
+        },
       },
     });
     if (!invoice || invoice.client.workspaceId !== workspaceId) return null;
@@ -580,6 +598,10 @@ export class ProposalsService {
     ) {
       return { status: 'stale' };
     }
+    const latestPromise = invoice.promises[0] ?? null;
+    if (latestPromise && formatDateOnly(latestPromise.promisedOn) >= today) {
+      return { status: 'stale' };
+    }
 
     const resolvedFacts = await this.resolveCandidateFacts(
       tx,
@@ -595,6 +617,19 @@ export class ProposalsService {
       return { status: 'stale' };
     }
     const facts = [...resolvedFacts];
+    if (
+      latestPromise &&
+      !facts.some(
+        (fact) =>
+          fact.kind === 'PAYMENT_PROMISE' && fact.recordId === latestPromise.id,
+      )
+    ) {
+      facts.push({
+        kind: 'PAYMENT_PROMISE',
+        recordId: latestPromise.id,
+        summary: `Payment promise for ${formatDateOnly(latestPromise.promisedOn)}`,
+      });
+    }
 
     const equivalenceKey = hashPayload({
       type: 'SEND_REMINDER',
@@ -611,7 +646,12 @@ export class ProposalsService {
         dueOn: formatDateOnly(invoice.dueOn),
         clientEmail: invoice.client.email,
       },
-      latestPromise: null,
+      latestPromise: latestPromise
+        ? {
+            id: latestPromise.id,
+            promisedOn: formatDateOnly(latestPromise.promisedOn),
+          }
+        : null,
     });
 
     const active = await this.findActiveDuplicate(
