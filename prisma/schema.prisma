@@ -55,6 +55,25 @@ enum PaymentEventResult {
   RECONCILIATION_REQUIRED
 }
 
+enum ProposalType {
+  ISSUE_INVOICE
+  SEND_REMINDER
+  SETTLE_PAYMENT
+  WAIT
+  NEEDS_CONTEXT
+}
+
+enum ProposalStatus {
+  ADVISORY
+  PENDING
+  APPROVED
+  SKIPPED
+  CANCELLED
+  EXECUTED
+  FAILED
+  UNCONFIRMED
+}
+
 model User {
   id              String     @id @default(uuid()) @db.Uuid
   email           String     @unique
@@ -65,8 +84,10 @@ model User {
   tokenVersion    Int        @default(0)
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
-  workspace       Workspace?
+  workspace        Workspace?
   recordedPayments Payment[]
+  approvals        Proposal[]
+  auditEvents      AuditEvent[]
 
   @@map("users")
 }
@@ -79,6 +100,8 @@ model Workspace {
   updatedAt   DateTime @updatedAt
   owner       User     @relation(fields: [ownerId], references: [id], onDelete: Restrict)
   clients     Client[]
+  proposals   Proposal[]
+  auditEvents AuditEvent[]
 
   @@map("workspaces")
 }
@@ -125,6 +148,7 @@ model Milestone {
   updatedAt           DateTime         @updatedAt
   project             Project          @relation(fields: [projectId], references: [id], onDelete: Restrict)
   invoice             Invoice?
+  proposals           Proposal[]
 
   @@index([projectId, createdAt, id])
   @@map("milestones")
@@ -147,6 +171,7 @@ model Invoice {
   milestone   Milestone?    @relation(fields: [milestoneId], references: [id], onDelete: Restrict)
   payment     Payment?
   qrRequests  QrRequest[]
+  proposals   Proposal[]
 
   @@index([clientId, status, dueOn, id])
   @@map("invoices")
@@ -217,4 +242,71 @@ model Payment {
   recordedBy        User?          @relation(fields: [recordedById], references: [id], onDelete: Restrict)
 
   @@map("payments")
+}
+
+model Proposal {
+  id                String           @id @default(uuid()) @db.Uuid
+  workspaceId       String           @db.Uuid
+  milestoneId       String?          @db.Uuid
+  invoiceId         String?          @db.Uuid
+  approvedById      String?          @db.Uuid
+  approvedAt        DateTime?
+  approvedVersion   Int?
+  currentVersion    Int              @default(1)
+  equivalenceKey    String
+  type              ProposalType
+  status            ProposalStatus
+  dispatchClaimedAt DateTime?
+  providerEmailId   String?          @unique
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  workspace         Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  milestone         Milestone?       @relation(fields: [milestoneId], references: [id], onDelete: Restrict)
+  invoice           Invoice?         @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  approvedBy        User?            @relation(fields: [approvedById], references: [id], onDelete: Restrict)
+  revisions         ProposalRevision[]
+  auditEvents       AuditEvent[]
+
+  @@index([workspaceId, status, createdAt, id])
+  @@index([equivalenceKey])
+  @@map("proposals")
+}
+
+model ProposalRevision {
+  id             String   @id @default(uuid()) @db.Uuid
+  proposalId     String   @db.Uuid
+  version        Int
+  reason         String
+  facts          Json
+  eligibilityKey String
+  dueOn          DateTime? @db.Date
+  recipientEmail String?
+  emailSubject   String?
+  emailBody      String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  proposal       Proposal @relation(fields: [proposalId], references: [id], onDelete: Restrict)
+
+  @@unique([proposalId, version])
+  @@map("proposal_revisions")
+}
+
+model AuditEvent {
+  id          String    @id @default(uuid()) @db.Uuid
+  workspaceId String    @db.Uuid
+  proposalId  String?   @db.Uuid
+  actorUserId String?   @db.Uuid
+  actorKind   String
+  action      String
+  version     Int?
+  outcome     String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  proposal    Proposal? @relation(fields: [proposalId], references: [id], onDelete: Restrict)
+  actor       User?     @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([workspaceId, createdAt, id])
+  @@index([proposalId, createdAt, id])
+  @@map("audit_events")
 }
