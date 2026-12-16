@@ -10,6 +10,7 @@ import { projectEnvSchema } from './config/env.schema.js';
 import { AuthModule } from './auth/auth.module.js';
 import { WorkspacesModule } from './workspaces/workspaces.module.js';
 import { ClientsModule } from './clients/clients.module.js';
+import { ProjectsModule } from './projects/projects.module.js';
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { ClientsModule } from './clients/clients.module.js';
     AuthModule,
     WorkspacesModule,
     ClientsModule,
+    ProjectsModule,
   ],
   controllers: [AppController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }, AppService],
