@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
@@ -26,8 +27,18 @@ describe('InvoicesService', () => {
     $transaction: Mock;
   };
   let workspaces: { requireOwnedWorkspace: Mock };
+  let tx: {
+    $queryRaw: Mock;
+    milestone: { findUnique: Mock };
+    invoice: { create: Mock };
+  };
 
   beforeEach(async () => {
+    tx = {
+      $queryRaw: vi.fn(),
+      milestone: { findUnique: vi.fn() },
+      invoice: { create: vi.fn() },
+    };
     prisma = {
       client: { findUnique: vi.fn() },
       invoice: {
@@ -36,8 +47,10 @@ describe('InvoicesService', () => {
         count: vi.fn(),
         findUnique: vi.fn(),
       },
-      $transaction: vi.fn((operations: Promise<unknown>[]) =>
-        Promise.all(operations),
+      $transaction: vi.fn((arg: unknown) =>
+        typeof arg === 'function'
+          ? (arg as (client: typeof tx) => Promise<unknown>)(tx)
+          : Promise.all(arg as Promise<unknown>[]),
       ),
     };
     workspaces = {
@@ -303,6 +316,165 @@ describe('InvoicesService', () => {
 
       expect(result.paymentOptions).toEqual([]);
       expect(result.statusLabel).toBeNull();
+    });
+  });
+
+  describe('InvoicesService.issueMilestone', () => {
+    const milestoneBase = {
+      id: 'ms-1',
+      amountIdr: 2400000n,
+      trigger: 'PROGRESS',
+      readyOn: null,
+      progressConfirmedAt: new Date('2026-12-16T10:00:00.000Z'),
+      agreedDueOn: null,
+      invoice: null,
+      project: {
+        clientId: dto.clientId,
+        client: { displayName: 'Studio Demo', workspaceId: 'ws-1' },
+      },
+    };
+
+    beforeEach(() => {
+      tx.$queryRaw.mockResolvedValue([{ id: 'ms-1' }]);
+      tx.milestone.findUnique.mockResolvedValue(milestoneBase);
+    });
+
+    it('throws NotFoundException when the locked milestone does not exist', async () => {
+      tx.$queryRaw.mockResolvedValue([]);
+
+      await expect(
+        service.issueMilestone('ms-1', {}, 'user-1'),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(tx.invoice.create).not.toHaveBeenCalled();
+    });
+
+    it('throws ForbiddenException for a foreign milestone without writing', async () => {
+      tx.milestone.findUnique.mockResolvedValue({
+        ...milestoneBase,
+        project: {
+          clientId: dto.clientId,
+          client: { displayName: 'Studio Demo', workspaceId: 'ws-other' },
+        },
+      });
+
+      await expect(
+        service.issueMilestone('ms-1', { dueOn: '2027-01-12' }, 'user-1'),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(tx.invoice.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects an already billed milestone without writing', async () => {
+      tx.milestone.findUnique.mockResolvedValue({
+        ...milestoneBase,
+        invoice: { id: 'invoice-existing' },
+      });
+
+      await expect(
+        service.issueMilestone('ms-1', { dueOn: '2027-01-12' }, 'user-1'),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(tx.invoice.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects an unready milestone without writing', async () => {
+      tx.milestone.findUnique.mockResolvedValue({
+        ...milestoneBase,
+        progressConfirmedAt: null,
+      });
+
+      await expect(
+        service.issueMilestone('ms-1', { dueOn: '2027-01-12' }, 'user-1'),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(tx.invoice.create).not.toHaveBeenCalled();
+    });
+
+    it('requires owner input when the agreement has no due date', async () => {
+      await expect(
+        service.issueMilestone('ms-1', {}, 'user-1'),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(tx.invoice.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects an override that disagrees with the agreed due date', async () => {
+      tx.milestone.findUnique.mockResolvedValue({
+        ...milestoneBase,
+        agreedDueOn: new Date('2027-01-12T00:00:00.000Z'),
+      });
+
+      await expect(
+        service.issueMilestone('ms-1', { dueOn: '2027-01-13' }, 'user-1'),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(tx.invoice.create).not.toHaveBeenCalled();
+    });
+
+    it('locks first, then creates one exact invoice from the milestone agreement', async () => {
+      tx.invoice.create.mockImplementation(
+        ({ data }: { data: Record<string, unknown> }) =>
+          Promise.resolve(
+            invoiceRow({
+              ...data,
+              milestoneId: 'ms-1',
+              id: 'invoice-issued',
+            }),
+          ),
+      );
+
+      const result = await service.issueMilestone(
+        'ms-1',
+        { dueOn: '2027-01-12' },
+        'user-1',
+      );
+
+      expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        tx.milestone.findUnique.mock.invocationCallOrder[0] as number,
+      );
+      expect(tx.invoice.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          clientId: dto.clientId,
+          milestoneId: 'ms-1',
+          issuerName: 'Demo Workspace',
+          clientName: 'Studio Demo',
+          amountIdr: 2400000n,
+          dueOn: new Date('2027-01-12T00:00:00.000Z'),
+          status: 'OPEN',
+        }) as unknown,
+        select: expect.objectContaining({ shareToken: true }) as unknown,
+      });
+      expect(result).toMatchObject({
+        id: 'invoice-issued',
+        milestoneId: 'ms-1',
+        amountIdr: '2400000',
+        dueOn: '2027-01-12',
+        status: 'OPEN',
+      });
+      expect(result.shareUrl).toMatch(/^https:\/\/tagihin\.test\/invoices\//);
+    });
+
+    it('uses an agreed due date when the body omits or repeats it', async () => {
+      tx.milestone.findUnique.mockResolvedValue({
+        ...milestoneBase,
+        trigger: 'DATE',
+        readyOn: new Date('2026-01-01T00:00:00.000Z'),
+        progressConfirmedAt: null,
+        agreedDueOn: new Date('2027-01-12T00:00:00.000Z'),
+      });
+      tx.invoice.create.mockResolvedValue(
+        invoiceRow({
+          id: 'invoice-issued',
+          milestoneId: 'ms-1',
+          dueOn: new Date('2027-01-12T00:00:00.000Z'),
+          amountIdr: 2400000n,
+        }),
+      );
+
+      await service.issueMilestone('ms-1', {}, 'user-1');
+      await service.issueMilestone('ms-1', { dueOn: '2027-01-12' }, 'user-1');
+
+      expect(tx.invoice.create).toHaveBeenCalledTimes(2);
+      for (const [call] of tx.invoice.create.mock.calls as [
+        { data: { dueOn: Date } },
+      ][]) {
+        expect(call.data.dueOn).toEqual(new Date('2027-01-12T00:00:00.000Z'));
+      }
     });
   });
 });

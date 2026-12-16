@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   HttpCode,
   HttpStatus,
@@ -12,6 +13,8 @@ import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 import { MessageResponse } from '../common/interceptors/transform.interceptor.js';
+import { InvoicesService } from '../invoices/invoices.service.js';
+import { IssueInvoiceDto } from './dto/issue-invoice.dto.js';
 import { MilestonesService } from './milestones.service.js';
 
 @ApiTags('Milestones')
@@ -19,7 +22,10 @@ import { MilestonesService } from './milestones.service.js';
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('milestones')
 export class MilestonesController {
-  constructor(private readonly milestonesService: MilestonesService) {}
+  constructor(
+    private readonly milestonesService: MilestonesService,
+    private readonly invoicesService: InvoicesService,
+  ) {}
 
   @Post(':milestoneId/confirm-progress')
   @HttpCode(HttpStatus.OK)
@@ -33,5 +39,21 @@ export class MilestonesController {
       userId,
     );
     return new MessageResponse(milestone, 'Progress confirmed');
+  }
+
+  @Post(':milestoneId/issue-invoice')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: '[AUTH] Issue milestone invoice' })
+  async issueInvoice(
+    @Param('milestoneId', ParseUUIDPipe) milestoneId: string,
+    @Body() dto: IssueInvoiceDto,
+    @CurrentUser('id') userId: string,
+  ) {
+    const invoice = await this.invoicesService.issueMilestone(
+      milestoneId,
+      dto,
+      userId,
+    );
+    return new MessageResponse(invoice, 'Invoice issued');
   }
 }
