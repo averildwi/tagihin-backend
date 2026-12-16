@@ -9,6 +9,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { projectEnvSchema } from './config/env.schema.js';
 import { AuthModule } from './auth/auth.module.js';
 import { WorkspacesModule } from './workspaces/workspaces.module.js';
+import { ClientsModule } from './clients/clients.module.js';
 
 @Module({
   imports: [
@@ -18,6 +19,7 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     PrismaModule,
     AuthModule,
     WorkspacesModule,
+    ClientsModule,
   ],
   controllers: [AppController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }, AppService],
