@@ -9,6 +9,7 @@ import { Test } from '@nestjs/testing';
 import type { Mock } from 'vitest';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { QrService } from '../payments/xendit/qr.service.js';
+import { ProposalsService } from '../proposals/proposals.service.js';
 import { WorkspacesService } from '../workspaces/workspaces.service.js';
 import { InvoicesService, publicInvoiceSelect } from './invoices.service.js';
 
@@ -72,6 +73,10 @@ describe('InvoicesService', () => {
           },
         },
         { provide: QrService, useValue: qrService },
+        {
+          provide: ProposalsService,
+          useValue: { cancelMilestoneProposalsTx: vi.fn() },
+        },
       ],
     }).compile();
     service = moduleRef.get(InvoicesService);

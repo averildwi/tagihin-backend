@@ -1,6 +1,7 @@
 import { Test } from '@nestjs/testing';
 import type { Mock } from 'vitest';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { ProposalsService } from '../../proposals/proposals.service.js';
 import {
   XenditPaymentStatus,
   XenditWebhookEvent,
@@ -71,6 +72,13 @@ describe('QrReconciliationService', () => {
         QrReconciliationService,
         { provide: PrismaService, useValue: prisma },
         { provide: XenditAdapter, useValue: adapter },
+        {
+          provide: ProposalsService,
+          useValue: {
+            cancelInvoiceCollectionProposalsTx: vi.fn(),
+            ensureSettlementProposalTx: vi.fn(),
+          },
+        },
       ],
     }).compile();
     service = moduleRef.get(QrReconciliationService);
@@ -145,6 +153,8 @@ describe('QrReconciliationService', () => {
     id: 'invoice-1',
     status: 'OPEN',
     amountIdr: 1800000n,
+    milestoneId: null,
+    client: { workspaceId: 'ws-1' },
     payment: null,
   };
   const unboundQr = {

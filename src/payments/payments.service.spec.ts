@@ -7,6 +7,7 @@ import { Test } from '@nestjs/testing';
 import type { Mock } from 'vitest';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { ProposalsService } from '../proposals/proposals.service.js';
 import { WorkspacesService } from '../workspaces/workspaces.service.js';
 import { PaymentsService } from './payments.service.js';
 import {
@@ -64,6 +65,13 @@ describe('PaymentsService', () => {
               key === 'XENDIT_TEST_BUSINESS_ID' ? 'demo-business' : 'value',
           },
         },
+        {
+          provide: ProposalsService,
+          useValue: {
+            cancelInvoiceCollectionProposalsTx: vi.fn(),
+            ensureSettlementProposalTx: vi.fn(),
+          },
+        },
       ],
     }).compile();
     service = moduleRef.get(PaymentsService);
@@ -79,6 +87,7 @@ describe('PaymentsService', () => {
     id: invoiceId,
     status: 'OPEN',
     amountIdr: 1800000n,
+    milestoneId: null,
     client: { workspaceId: 'ws-1' },
     ...over,
   });
@@ -256,6 +265,8 @@ describe('PaymentsService', () => {
       id: invoiceId,
       status: 'OPEN',
       amountIdr: 1800000n,
+      milestoneId: null,
+      client: { workspaceId: 'ws-1' },
       payment: null,
     };
 

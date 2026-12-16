@@ -50,6 +50,17 @@ describe('Xendit callback (e2e, real database)', () => {
     const owned = {
       client: { workspace: { owner: { email: { startsWith: prefix } } } },
     };
+    await prisma.auditEvent.deleteMany({
+      where: { workspace: { owner: { email: { startsWith: prefix } } } },
+    });
+    await prisma.proposalRevision.deleteMany({
+      where: {
+        proposal: { workspace: { owner: { email: { startsWith: prefix } } } },
+      },
+    });
+    await prisma.proposal.deleteMany({
+      where: { workspace: { owner: { email: { startsWith: prefix } } } },
+    });
     await prisma.payment.deleteMany({ where: { invoice: owned } });
     await prisma.paymentEvent.deleteMany({
       where: { qrRequest: { invoice: owned } },

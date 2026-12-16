@@ -3,6 +3,7 @@ import {
   type MiddlewareConsumer,
   type NestModule,
 } from '@nestjs/common';
+import { ProposalsModule } from '../proposals/proposals.module.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { PaymentsController } from './payments.controller.js';
 import { PaymentsService } from './payments.service.js';
@@ -17,7 +18,7 @@ import { XENDIT_TRANSPORT } from './xendit/xendit-transport.js';
 import { XenditAdapter } from './xendit/xendit.adapter.js';
 
 @Module({
-  imports: [WorkspacesModule],
+  imports: [WorkspacesModule, ProposalsModule],
   controllers: [PaymentsController, XenditWebhooksController],
   providers: [
     PaymentsService,

@@ -15,6 +15,11 @@ import { MilestonesModule } from './milestones/milestones.module.js';
 import { InvoicesModule } from './invoices/invoices.module.js';
 import { PaymentsModule } from './payments/payments.module.js';
 import { IncomeSummariesModule } from './income-summaries/income-summaries.module.js';
+import { ProposalsModule } from './proposals/proposals.module.js';
+import { PaymentPromisesModule } from './payment-promises/payment-promises.module.js';
+import { AgentChecksModule } from './agent-checks/agent-checks.module.js';
+import { AuditEventsModule } from './audit-events/audit-events.module.js';
+import { ActionQueuesModule } from './action-queues/action-queues.module.js';
 
 @Module({
   imports: [
@@ -30,6 +35,11 @@ import { IncomeSummariesModule } from './income-summaries/income-summaries.modul
     InvoicesModule,
     PaymentsModule,
     IncomeSummariesModule,
+    ProposalsModule,
+    PaymentPromisesModule,
+    AgentChecksModule,
+    AuditEventsModule,
+    ActionQueuesModule,
   ],
   controllers: [AppController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }, AppService],

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { ProposalsService } from '../../proposals/proposals.service.js';
 import {
   CREATING_STALE_MS,
   deriveRecoveredQrStatus,
@@ -50,6 +51,7 @@ export class QrReconciliationService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly adapter: XenditAdapter,
+    private readonly proposals: ProposalsService,
   ) {}
 
   async runOnce(now: Date = new Date()) {
@@ -264,44 +266,151 @@ export class QrReconciliationService {
     }
 
     try {
-      await this.prisma.$transaction(async (tx) => {
-        const lockedInvoice = await tx.$queryRaw<{ id: string }[]>`
+      await this.prisma.$transaction(
+        async (tx) => {
+          const lockedInvoice = await tx.$queryRaw<{ id: string }[]>`
           SELECT "id" FROM "invoices"
           WHERE "id" = CAST(${meta.invoiceId} AS uuid)
           FOR UPDATE
         `;
-        const lockedEvent = await tx.$queryRaw<{ id: string }[]>`
+          const lockedEvent = await tx.$queryRaw<{ id: string }[]>`
           SELECT "id" FROM "payment_events"
           WHERE "id" = CAST(${event.id} AS uuid)
           FOR UPDATE
         `;
-        if (lockedInvoice.length === 0 || lockedEvent.length === 0) return;
+          if (lockedInvoice.length === 0 || lockedEvent.length === 0) return;
 
-        const currentEvent = await tx.paymentEvent.findUnique({
-          where: { id: event.id },
-          select: reconciliationEventSelect,
-        });
-        if (
-          !currentEvent ||
-          currentEvent.result !== 'DEFERRED' ||
-          currentEvent.verificationLeaseId !== leaseId ||
-          !currentEvent.verificationLeaseUntil ||
-          currentEvent.verificationLeaseUntil.getTime() <= Date.now()
-        ) {
-          return;
-        }
+          const currentEvent = await tx.paymentEvent.findUnique({
+            where: { id: event.id },
+            select: reconciliationEventSelect,
+          });
+          if (
+            !currentEvent ||
+            currentEvent.result !== 'DEFERRED' ||
+            currentEvent.verificationLeaseId !== leaseId ||
+            !currentEvent.verificationLeaseUntil ||
+            currentEvent.verificationLeaseUntil.getTime() <= Date.now()
+          ) {
+            return;
+          }
 
-        const invoice = await tx.invoice.findUnique({
-          where: { id: meta.invoiceId },
-          select: {
-            id: true,
-            status: true,
-            amountIdr: true,
-            payment: { select: { id: true } },
-          },
-        });
-        const finalizeRequired = async () => {
-          await tx.paymentEvent.updateMany({
+          const invoice = await tx.invoice.findUnique({
+            where: { id: meta.invoiceId },
+            select: {
+              id: true,
+              status: true,
+              amountIdr: true,
+              milestoneId: true,
+              client: { select: { workspaceId: true } },
+              payment: { select: { id: true } },
+            },
+          });
+          const finalizeRequired = async () => {
+            await tx.paymentEvent.updateMany({
+              where: {
+                id: currentEvent.id,
+                result: 'DEFERRED',
+                verificationLeaseId: leaseId,
+                verificationLeaseUntil: { gt: new Date() },
+              },
+              data: {
+                result: 'RECONCILIATION_REQUIRED',
+                nextCheckAt: null,
+                verificationLeaseId: null,
+                verificationLeaseUntil: null,
+              },
+            });
+          };
+
+          const qrId = currentEvent.qrRequestId;
+          if (!qrId) {
+            await finalizeRequired();
+            return;
+          }
+          const qrRequest = await tx.qrRequest.findUnique({
+            where: { id: qrId },
+            select: {
+              id: true,
+              merchantReference: true,
+              providerRequestId: true,
+              status: true,
+              qrString: true,
+              expiresAt: true,
+              quarantinedAt: true,
+            },
+          });
+
+          if (
+            !invoice ||
+            !qrRequest ||
+            qrRequest.quarantinedAt ||
+            !snapshotMatchesExpected(snapshot, {
+              businessId: this.adapter.businessId,
+              referenceId: currentEvent.merchantReference,
+              providerRequestId: currentEvent.providerRequestId,
+              amountIdr: invoice.amountIdr,
+            }) ||
+            qrRequest.merchantReference !== currentEvent.merchantReference
+          ) {
+            await finalizeRequired();
+            return;
+          }
+
+          if (
+            qrRequest.providerRequestId &&
+            qrRequest.providerRequestId !== snapshot.paymentRequestId
+          ) {
+            await tx.qrRequest.updateMany({
+              where: { id: qrRequest.id, quarantinedAt: null },
+              data: { quarantinedAt: now },
+            });
+            await finalizeRequired();
+            return;
+          }
+
+          if (!qrRequest.providerRequestId) {
+            const recoveredStatus = deriveRecoveredQrStatus(snapshot, now);
+            await tx.qrRequest.updateMany({
+              where: {
+                id: qrRequest.id,
+                providerRequestId: null,
+                quarantinedAt: null,
+              },
+              data: {
+                providerRequestId: snapshot.paymentRequestId,
+                status: recoveredStatus,
+                ...(snapshot.qrString ? { qrString: snapshot.qrString } : {}),
+                ...(snapshot.expiresAt
+                  ? { expiresAt: snapshot.expiresAt }
+                  : {}),
+              },
+            });
+          }
+
+          const eligibility = evaluateCaptureEligibility(facts, {
+            businessId: this.adapter.businessId,
+            amountIdr: invoice.amountIdr,
+          });
+          if (
+            !eligibility.qualifies ||
+            !eligibility.captureTimestamp ||
+            invoice.status !== 'OPEN' ||
+            invoice.payment !== null
+          ) {
+            await finalizeRequired();
+            return;
+          }
+
+          const transitioned = await tx.invoice.updateMany({
+            where: { id: invoice.id, status: 'OPEN' },
+            data: { status: 'PAYMENT_REVIEW' },
+          });
+          if (transitioned.count !== 1) {
+            await finalizeRequired();
+            return;
+          }
+
+          const finalized = await tx.paymentEvent.updateMany({
             where: {
               id: currentEvent.id,
               result: 'DEFERRED',
@@ -309,132 +418,43 @@ export class QrReconciliationService {
               verificationLeaseUntil: { gt: new Date() },
             },
             data: {
-              result: 'RECONCILIATION_REQUIRED',
+              result: 'MATCHED',
               nextCheckAt: null,
               verificationLeaseId: null,
               verificationLeaseUntil: null,
             },
           });
-        };
+          if (finalized.count !== 1) throw new LeaseLostError();
 
-        const qrId = currentEvent.qrRequestId;
-        if (!qrId) {
-          await finalizeRequired();
-          return;
-        }
-        const qrRequest = await tx.qrRequest.findUnique({
-          where: { id: qrId },
-          select: {
-            id: true,
-            merchantReference: true,
-            providerRequestId: true,
-            status: true,
-            qrString: true,
-            expiresAt: true,
-            quarantinedAt: true,
-          },
-        });
-
-        if (
-          !invoice ||
-          !qrRequest ||
-          qrRequest.quarantinedAt ||
-          !snapshotMatchesExpected(snapshot, {
-            businessId: this.adapter.businessId,
-            referenceId: currentEvent.merchantReference,
-            providerRequestId: currentEvent.providerRequestId,
-            amountIdr: invoice.amountIdr,
-          }) ||
-          qrRequest.merchantReference !== currentEvent.merchantReference
-        ) {
-          await finalizeRequired();
-          return;
-        }
-
-        if (
-          qrRequest.providerRequestId &&
-          qrRequest.providerRequestId !== snapshot.paymentRequestId
-        ) {
-          await tx.qrRequest.updateMany({
-            where: { id: qrRequest.id, quarantinedAt: null },
-            data: { quarantinedAt: now },
-          });
-          await finalizeRequired();
-          return;
-        }
-
-        if (!qrRequest.providerRequestId) {
-          const recoveredStatus = deriveRecoveredQrStatus(snapshot, now);
-          await tx.qrRequest.updateMany({
-            where: {
-              id: qrRequest.id,
-              providerRequestId: null,
-              quarantinedAt: null,
-            },
+          await tx.payment.create({
             data: {
-              providerRequestId: snapshot.paymentRequestId,
-              status: recoveredStatus,
-              ...(snapshot.qrString ? { qrString: snapshot.qrString } : {}),
-              ...(snapshot.expiresAt ? { expiresAt: snapshot.expiresAt } : {}),
+              invoiceId: invoice.id,
+              eventId: currentEvent.id,
+              providerPaymentId: currentEvent.providerPaymentId,
+              source: 'XENDIT_TEST',
+              status: 'DETECTED',
+              amountIdr: invoice.amountIdr,
+              paidAt: new Date(eligibility.captureTimestamp),
+              recordedAt: null,
+              recordedById: null,
+              bankReference: null,
             },
+            select: { id: true },
           });
-        }
-
-        const eligibility = evaluateCaptureEligibility(facts, {
-          businessId: this.adapter.businessId,
-          amountIdr: invoice.amountIdr,
-        });
-        if (
-          !eligibility.qualifies ||
-          !eligibility.captureTimestamp ||
-          invoice.status !== 'OPEN' ||
-          invoice.payment !== null
-        ) {
-          await finalizeRequired();
-          return;
-        }
-
-        const transitioned = await tx.invoice.updateMany({
-          where: { id: invoice.id, status: 'OPEN' },
-          data: { status: 'PAYMENT_REVIEW' },
-        });
-        if (transitioned.count !== 1) {
-          await finalizeRequired();
-          return;
-        }
-
-        const finalized = await tx.paymentEvent.updateMany({
-          where: {
-            id: currentEvent.id,
-            result: 'DEFERRED',
-            verificationLeaseId: leaseId,
-            verificationLeaseUntil: { gt: new Date() },
-          },
-          data: {
-            result: 'MATCHED',
-            nextCheckAt: null,
-            verificationLeaseId: null,
-            verificationLeaseUntil: null,
-          },
-        });
-        if (finalized.count !== 1) throw new LeaseLostError();
-
-        await tx.payment.create({
-          data: {
-            invoiceId: invoice.id,
-            eventId: currentEvent.id,
-            providerPaymentId: currentEvent.providerPaymentId,
-            source: 'XENDIT_TEST',
-            status: 'DETECTED',
-            amountIdr: invoice.amountIdr,
-            paidAt: new Date(eligibility.captureTimestamp),
-            recordedAt: null,
-            recordedById: null,
-            bankReference: null,
-          },
-          select: { id: true },
-        });
-      });
+          await this.proposals.cancelInvoiceCollectionProposalsTx(
+            tx,
+            invoice.client.workspaceId,
+            invoice.id,
+            invoice.milestoneId,
+          );
+          await this.proposals.ensureSettlementProposalTx(
+            tx,
+            invoice.client.workspaceId,
+            invoice.id,
+          );
+        },
+        { timeout: 20_000 },
+      );
     } catch (error) {
       if (error instanceof LeaseLostError) return;
       throw error;
