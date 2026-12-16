@@ -1,0 +1,27 @@
+{
+  "tool": "@averildwi/nest-skills",
+  "version": "1.2.0",
+  "agent": "opencode",
+  "skillsDir": ".opencode/skills",
+  "indexFile": "AGENTS.md",
+  "indexMode": "block",
+  "stack": "ESM · .js imports · Vitest · oxlint",
+  "files": {
+    ".opencode/skills/git-workflow/SKILL.md": "8fb2fbb51adedc32b7b146f72af9661d156b485a3c2b428256b502e7e7d5919c",
+    ".opencode/skills/nest-architecture/SKILL.md": "31871c741e9b09e62e7c4decb30f567f7a2b7143add150e5074b9fd0b277dc9b",
+    ".opencode/skills/nest-auth-and-security/references/google-id-token.md": "763bdb146fbb289b0eed533acf6f166dab52e612e8ad86c7824db06aaac47867",
+    ".opencode/skills/nest-auth-and-security/references/hash-migration.md": "e011737f4ea405d6c7696aed68975e3ad9581a58c20792eb4bb2a83691739923",
+    ".opencode/skills/nest-auth-and-security/references/per-resource-roles.md": "2efc04b74f79197be98bd4113ac952df4bb0fabb1a839156fa651aaea3f4273b",
+    ".opencode/skills/nest-auth-and-security/references/reference-implementation.md": "c76f20a3a36bc472730649aeb1690f9e6bc3fda166d7482097dfb1cb19e4b66c",
+    ".opencode/skills/nest-auth-and-security/references/refresh-tokens.md": "7ae1a67846f94d75f52324b1df0ea68a0b2eb0b2bbb6f5256f37e97ebed13cdc",
+    ".opencode/skills/nest-auth-and-security/references/test-recipes.md": "8fef69e94b16698a10474f62cc5d687cd2ecf4535411ebdb381a2346ea685f76",
+    ".opencode/skills/nest-auth-and-security/references/websocket-auth.md": "c8ab3894391171f4cb6263bda4de9018db402b57f2a9ed2c696cca09aae4b9f0",
+    ".opencode/skills/nest-auth-and-security/SKILL.md": "803b80ee8f924b381305bbe66d6777667a39bd415b38f4265cb7da90a3e63b91",
+    ".opencode/skills/nest-cloudinary/SKILL.md": "80f5b4b9feb1540917ab426a5605ac0d747e014f0cb00c451ddc451c748e0ae2",
+    ".opencode/skills/nest-prisma/SKILL.md": "347baa3667627a4afe156d755ef2bde3b74e6cf501002a5a1908102fbced8188",
+    ".opencode/skills/nest-response-and-errors/SKILL.md": "d143c8cf0d1410a3cb6f2b5d2e0b28dc7cfa156902702d8d02f9e6a45fc6c2c7",
+    ".opencode/skills/nest-testing/SKILL.md": "4f7e08b412b1f7e4f284486129298d4f5ba736058651236ad0f3af9a11da74f3",
+    ".opencode/skills/nest-validation-and-config/SKILL.md": "f5ad5c4c41c0f4297465acf5c95c7e4d57c9a954252f352567bee579340d2810",
+    "AGENTS.md#nest-skills": "867db96244828a3cdcc3f6083fb051c7048a346f46cca20e8be53a468f527acf"
+  }
+}
