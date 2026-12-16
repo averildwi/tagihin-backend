@@ -8,6 +8,9 @@ const validEnv = {
   DATABASE_URL: 'postgresql://postgres:postgres@localhost:5432/tagihin',
   JWT_SECRET: 'a'.repeat(32),
   PUBLIC_APP_URL: 'http://localhost:3000',
+  XENDIT_TEST_API_KEY: 'xnd_test_key',
+  XENDIT_TEST_CALLBACK_TOKEN: 'callback-token',
+  XENDIT_TEST_BUSINESS_ID: 'demo-business',
 };
 
 describe('env schema', () => {
@@ -82,5 +85,19 @@ describe('env schema', () => {
     const { error } = projectEnvSchema.validate({ PUBLIC_APP_URL: '' });
 
     expect(error).toBeInstanceOf(Joi.ValidationError);
+  });
+
+  it.each([
+    'XENDIT_TEST_API_KEY',
+    'XENDIT_TEST_CALLBACK_TOKEN',
+    'XENDIT_TEST_BUSINESS_ID',
+  ])('rejects a configuration without %s', (key) => {
+    const env: Record<string, string> = { ...validEnv };
+    delete env[key];
+    const { error } = envSchema.validate(env, { abortEarly: false });
+
+    expect(error?.details.map((detail) => detail.path.join('.'))).toContain(
+      key,
+    );
   });
 });

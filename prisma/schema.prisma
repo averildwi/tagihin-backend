@@ -28,6 +28,33 @@ enum InvoiceStatus {
   PAID
 }
 
+enum PaymentSource {
+  XENDIT_TEST
+  MANUAL_TRANSFER
+}
+
+enum PaymentStatus {
+  DETECTED
+  RECORDED
+}
+
+enum QrStatus {
+  CREATING
+  ACTIVE
+  EXPIRED
+  UNAVAILABLE
+  UNCONFIRMED
+}
+
+enum PaymentEventResult {
+  DEFERRED
+  MATCHED
+  MISMATCHED
+  UNMATCHED
+  IGNORED
+  RECONCILIATION_REQUIRED
+}
+
 model User {
   id              String     @id @default(uuid()) @db.Uuid
   email           String     @unique
@@ -39,6 +66,7 @@ model User {
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
   workspace       Workspace?
+  recordedPayments Payment[]
 
   @@map("users")
 }
@@ -117,7 +145,76 @@ model Invoice {
   updatedAt   DateTime      @updatedAt
   client      Client        @relation(fields: [clientId], references: [id], onDelete: Restrict)
   milestone   Milestone?    @relation(fields: [milestoneId], references: [id], onDelete: Restrict)
+  payment     Payment?
+  qrRequests  QrRequest[]
 
   @@index([clientId, status, dueOn, id])
   @@map("invoices")
+}
+
+model QrRequest {
+  id                String    @id @default(uuid()) @db.Uuid
+  invoiceId         String    @db.Uuid
+  merchantReference String    @unique
+  providerRequestId String?   @unique
+  status            QrStatus
+  qrString          String?
+  expiresAt         DateTime?
+  quarantinedAt     DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  invoice           Invoice   @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  events            PaymentEvent[]
+
+  @@index([invoiceId, createdAt, id])
+  @@map("qr_requests")
+}
+
+model PaymentEvent {
+  id                     String             @id @default(uuid()) @db.Uuid
+  qrRequestId            String?            @db.Uuid
+  eventType              String
+  providerPaymentId      String
+  providerRequestId      String
+  merchantReference      String
+  captureFingerprint     String
+  captureAmountIdr       BigInt?
+  currency               String
+  result                 PaymentEventResult
+  providerCreatedAt      DateTime
+  verificationFacts      Json
+  nextCheckAt            DateTime?
+  verificationAttempts   Int                @default(0)
+  verificationLeaseId    String?            @db.Uuid
+  verificationLeaseUntil DateTime?
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
+  qrRequest              QrRequest?         @relation(fields: [qrRequestId], references: [id], onDelete: Restrict)
+  payment                Payment?
+
+  @@unique([eventType, providerPaymentId, captureFingerprint])
+  @@index([providerRequestId, createdAt])
+  @@index([result, nextCheckAt])
+  @@map("payment_events")
+}
+
+model Payment {
+  id                String         @id @default(uuid()) @db.Uuid
+  invoiceId         String         @unique @db.Uuid
+  eventId           String?        @unique @db.Uuid
+  providerPaymentId String?        @unique
+  recordedById      String?        @db.Uuid
+  source            PaymentSource
+  status            PaymentStatus
+  amountIdr         BigInt
+  paidAt            DateTime
+  recordedAt        DateTime?
+  bankReference     String?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  invoice           Invoice        @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  event             PaymentEvent?  @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  recordedBy        User?          @relation(fields: [recordedById], references: [id], onDelete: Restrict)
+
+  @@map("payments")
 }

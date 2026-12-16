@@ -8,11 +8,9 @@ import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import type { Mock } from 'vitest';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { QrService } from '../payments/xendit/qr.service.js';
 import { WorkspacesService } from '../workspaces/workspaces.service.js';
-import {
-  InvoicesService,
-  publicInvoiceSelect,
-} from './invoices.service.js';
+import { InvoicesService, publicInvoiceSelect } from './invoices.service.js';
 
 describe('InvoicesService', () => {
   let service: InvoicesService;
@@ -24,9 +22,11 @@ describe('InvoicesService', () => {
       count: Mock;
       findUnique: Mock;
     };
+    paymentEvent: { findFirst: Mock };
     $transaction: Mock;
   };
   let workspaces: { requireOwnedWorkspace: Mock };
+  let qrService: { isQrAvailable: Mock };
   let tx: {
     $queryRaw: Mock;
     milestone: { findUnique: Mock };
@@ -47,6 +47,7 @@ describe('InvoicesService', () => {
         count: vi.fn(),
         findUnique: vi.fn(),
       },
+      paymentEvent: { findFirst: vi.fn() },
       $transaction: vi.fn((arg: unknown) =>
         typeof arg === 'function'
           ? (arg as (client: typeof tx) => Promise<unknown>)(tx)
@@ -58,6 +59,7 @@ describe('InvoicesService', () => {
         .fn()
         .mockResolvedValue({ id: 'ws-1', displayName: 'Demo Workspace' }),
     };
+    qrService = { isQrAvailable: vi.fn().mockResolvedValue(true) };
     const moduleRef = await Test.createTestingModule({
       providers: [
         InvoicesService,
@@ -69,6 +71,7 @@ describe('InvoicesService', () => {
             getOrThrow: () => 'https://tagihin.test/',
           },
         },
+        { provide: QrService, useValue: qrService },
       ],
     }).compile();
     service = moduleRef.get(InvoicesService);
@@ -99,9 +102,9 @@ describe('InvoicesService', () => {
     it('rejects a missing client without writing', async () => {
       prisma.client.findUnique.mockResolvedValue(null);
 
-      await expect(
-        service.createOneOff(dto, 'user-1'),
-      ).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.createOneOff(dto, 'user-1')).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
       expect(prisma.invoice.create).not.toHaveBeenCalled();
     });
 
@@ -112,9 +115,9 @@ describe('InvoicesService', () => {
         workspaceId: 'ws-other',
       });
 
-      await expect(
-        service.createOneOff(dto, 'user-1'),
-      ).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(service.createOneOff(dto, 'user-1')).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
       expect(prisma.invoice.create).not.toHaveBeenCalled();
     });
 
@@ -248,6 +251,7 @@ describe('InvoicesService', () => {
         ...invoiceRow(),
         client: { workspaceId: 'ws-1' },
       });
+      prisma.paymentEvent.findFirst.mockResolvedValue(null);
 
       const result = await service.findOne('invoice-1', 'user-1');
 
@@ -256,6 +260,30 @@ describe('InvoicesService', () => {
       );
       expect(result).not.toHaveProperty('client');
       expect(result).not.toHaveProperty('shareToken');
+      expect(result.reconciliation).toBeNull();
+    });
+
+    it('projects only safe reconciliation fields for a correlated event', async () => {
+      prisma.invoice.findUnique.mockResolvedValue({
+        ...invoiceRow(),
+        client: { workspaceId: 'ws-1' },
+      });
+      prisma.paymentEvent.findFirst.mockResolvedValue({
+        id: 'event-1',
+        createdAt: new Date('2027-01-04T07:12:23.731Z'),
+        result: 'RECONCILIATION_REQUIRED',
+        qrRequest: { quarantinedAt: null },
+      });
+
+      const result = await service.findOne('invoice-1', 'user-1');
+
+      expect(result.reconciliation).toEqual({
+        eventId: 'event-1',
+        createdAt: '2027-01-04T07:12:23.731Z',
+        reconciliationStatus: 'NEEDS_REVIEW',
+        reason: 'Payment evidence requires review',
+      });
+      expect(JSON.stringify(result.reconciliation)).not.toContain('provider');
     });
   });
 
@@ -285,9 +313,7 @@ describe('InvoicesService', () => {
         dueOn: '2027-01-05',
         status: 'OPEN',
         statusLabel: null,
-        paymentOptions: [
-          { channel: 'QRIS', testMode: true, available: true },
-        ],
+        paymentOptions: [{ channel: 'QRIS', testMode: true, available: true }],
       });
     });
 

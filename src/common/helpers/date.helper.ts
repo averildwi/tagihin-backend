@@ -1,4 +1,6 @@
 const DATE_ONLY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+const INSTANT_PATTERN =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
 
 /** Strict real calendar date (YYYY-MM-DD), with no implicit timezone parsing. */
 export function isDateOnly(value: string): boolean {
@@ -18,6 +20,24 @@ export function isDateOnly(value: string): boolean {
     date.getUTCMonth() === month - 1 &&
     date.getUTCDate() === day
   );
+}
+
+/** Strict ISO 8601 timestamp with an explicit offset (Z or ±hh:mm). */
+export function isInstant(value: string): boolean {
+  const match = INSTANT_PATTERN.exec(value);
+  if (!match) return false;
+  if (!isDateOnly(`${match[1]}-${match[2]}-${match[3]}`)) return false;
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  if (hour > 23 || minute > 59 || second > 59) return false;
+  const offset = match[7];
+  if (offset !== 'Z') {
+    const offsetHour = Number(offset.slice(1, 3));
+    const offsetMinute = Number(offset.slice(4, 6));
+    if (offsetHour > 23 || offsetMinute > 59) return false;
+  }
+  return !Number.isNaN(Date.parse(value));
 }
 
 /** Converts a validated YYYY-MM-DD string to the UTC-midnight Date used by @db.Date. */

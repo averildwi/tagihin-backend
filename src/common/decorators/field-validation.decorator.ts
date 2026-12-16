@@ -8,14 +8,16 @@ import {
   registerDecorator,
 } from 'class-validator';
 import { IDR_MAX } from '../helpers/idr.helper.js';
-import { isDateOnly } from '../helpers/date.helper.js';
+import { isDateOnly, isInstant } from '../helpers/date.helper.js';
 
 /**
  * Reads the raw request value instead of the implicitly converted one, so a
  * JSON number cannot silently become a string for exact IDR/date fields.
  */
 function RawInput(): PropertyDecorator {
-  return Transform(({ obj, key }: { obj: Record<string, unknown>; key: string }) => obj[key]);
+  return Transform(
+    ({ obj, key }: { obj: Record<string, unknown>; key: string }) => obj[key],
+  );
 }
 
 /** Optional-but-not-nullable: omitted is fine, explicit null is validated and rejected. */
@@ -68,6 +70,26 @@ export function IsDateOnly(): PropertyDecorator {
   };
 }
 
+/** Strict ISO 8601 timestamp with an explicit offset; rejects naive timestamps. */
+export function IsInstant(): PropertyDecorator {
+  return (target, propertyKey) => {
+    RawInput()(target, propertyKey);
+    registerDecorator({
+      name: 'isInstant',
+      target: target.constructor,
+      propertyName: String(propertyKey),
+      options: {
+        message: `${String(propertyKey)} must be an ISO 8601 timestamp with an offset`,
+      },
+      validator: {
+        validate(value: unknown): boolean {
+          return typeof value === 'string' && isInstant(value);
+        },
+      },
+    });
+  };
+}
+
 /** Canonical positive whole-rupiah digit string within PostgreSQL signed BIGINT. */
 export function IsIdrAmount(): PropertyDecorator {
   return (target, propertyKey) => {
@@ -85,6 +107,28 @@ export function IsIdrAmount(): PropertyDecorator {
             return false;
           }
           return BigInt(value) <= IDR_MAX;
+        },
+      },
+    });
+  };
+}
+
+/** JSON number that is finite and non-negative; rejects strings and other wire types. */
+export function IsNonNegativeNumber(): PropertyDecorator {
+  return (target, propertyKey) => {
+    RawInput()(target, propertyKey);
+    registerDecorator({
+      name: 'isNonNegativeNumber',
+      target: target.constructor,
+      propertyName: String(propertyKey),
+      options: {
+        message: `${String(propertyKey)} must be a finite non-negative number`,
+      },
+      validator: {
+        validate(value: unknown): boolean {
+          return (
+            typeof value === 'number' && Number.isFinite(value) && value >= 0
+          );
         },
       },
     });
