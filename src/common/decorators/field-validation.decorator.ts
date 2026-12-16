@@ -113,6 +113,28 @@ export function IsIdrAmount(): PropertyDecorator {
   };
 }
 
+/** JSON number that is finite and non-negative; rejects strings and other wire types. */
+export function IsNonNegativeNumber(): PropertyDecorator {
+  return (target, propertyKey) => {
+    RawInput()(target, propertyKey);
+    registerDecorator({
+      name: 'isNonNegativeNumber',
+      target: target.constructor,
+      propertyName: String(propertyKey),
+      options: {
+        message: `${String(propertyKey)} must be a finite non-negative number`,
+      },
+      validator: {
+        validate(value: unknown): boolean {
+          return (
+            typeof value === 'number' && Number.isFinite(value) && value >= 0
+          );
+        },
+      },
+    });
+  };
+}
+
 /** Optional strict text field that rejects explicit null. */
 export function OptionalTrimmedText(maxLength: number): PropertyDecorator {
   return (target, propertyKey) => {
