@@ -11,6 +11,8 @@ const validEnv = {
   XENDIT_TEST_API_KEY: 'xnd_test_key',
   XENDIT_TEST_CALLBACK_TOKEN: 'callback-token',
   XENDIT_TEST_BUSINESS_ID: 'demo-business',
+  LLM_API_KEY: 'llm-key',
+  LLM_MODEL: 'demo-model',
 };
 
 describe('env schema', () => {
@@ -91,6 +93,8 @@ describe('env schema', () => {
     'XENDIT_TEST_API_KEY',
     'XENDIT_TEST_CALLBACK_TOKEN',
     'XENDIT_TEST_BUSINESS_ID',
+    'LLM_API_KEY',
+    'LLM_MODEL',
   ])('rejects a configuration without %s', (key) => {
     const env: Record<string, string> = { ...validEnv };
     delete env[key];
