@@ -42,8 +42,8 @@ async function bootstrap() {
   );
 
   const swaggerConfig = new DocumentBuilder()
-    .setTitle('My API')
-    .setDescription('API documentation')
+    .setTitle('Tagihin API')
+    .setDescription('Tagihin backend API documentation')
     .setVersion('1.0')
     .addBearerAuth(
       {
@@ -59,6 +59,6 @@ async function bootstrap() {
   SwaggerModule.setup('docs', app, document, {
     swaggerOptions: { persistAuthorization: true },
   });
-  await app.listen(process.env.PORT ?? 3000);
+  await app.listen(config.getOrThrow<number>('PORT'));
 }
 await bootstrap();
