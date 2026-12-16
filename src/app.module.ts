@@ -19,6 +19,7 @@ import { ProposalsModule } from './proposals/proposals.module.js';
 import { PaymentPromisesModule } from './payment-promises/payment-promises.module.js';
 import { AgentChecksModule } from './agent-checks/agent-checks.module.js';
 import { AuditEventsModule } from './audit-events/audit-events.module.js';
+import { ActionQueuesModule } from './action-queues/action-queues.module.js';
 
 @Module({
   imports: [
@@ -38,6 +39,7 @@ import { AuditEventsModule } from './audit-events/audit-events.module.js';
     PaymentPromisesModule,
     AgentChecksModule,
     AuditEventsModule,
+    ActionQueuesModule,
   ],
   controllers: [AppController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }, AppService],
