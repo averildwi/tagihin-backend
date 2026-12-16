@@ -9,6 +9,7 @@ import { Prisma } from '../../generated/prisma/client.js';
 import { idrToString, parseIdr } from '../common/helpers/idr.helper.js';
 import { paginate } from '../common/helpers/paginate.helper.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { ProposalsService } from '../proposals/proposals.service.js';
 import { WorkspacesService } from '../workspaces/workspaces.service.js';
 import { QueryPaymentsDto } from './dto/query-payments.dto.js';
 import { RecordTransferDto } from './dto/record-transfer.dto.js';
@@ -59,6 +60,7 @@ export class PaymentsService {
     private readonly prisma: PrismaService,
     private readonly workspaces: WorkspacesService,
     private readonly config: ConfigService,
+    private readonly proposals: ProposalsService,
   ) {}
 
   async recordTransfer(
@@ -84,6 +86,7 @@ export class PaymentsService {
           id: true,
           status: true,
           amountIdr: true,
+          milestoneId: true,
           client: { select: { workspaceId: true } },
         },
       });
@@ -119,6 +122,12 @@ export class PaymentsService {
         },
         select: paymentSelect,
       });
+      await this.proposals.cancelInvoiceCollectionProposalsTx(
+        tx,
+        workspace.id,
+        invoice.id,
+        invoice.milestoneId,
+      );
       return mapPayment(payment);
     });
   }
@@ -169,6 +178,8 @@ export class PaymentsService {
           id: string;
           status: string;
           amountIdr: bigint;
+          milestoneId: string | null;
+          workspaceId: string;
           payment: { id: string } | null;
         } | null = null;
         if (reservation) {
@@ -178,15 +189,30 @@ export class PaymentsService {
             FOR UPDATE
           `;
           if (locked.length > 0) {
-            lockedInvoice = await tx.invoice.findUnique({
-              where: { id: reservation.invoiceId },
-              select: {
-                id: true,
-                status: true,
-                amountIdr: true,
-                payment: { select: { id: true } },
-              },
-            });
+            lockedInvoice = await tx.invoice
+              .findUnique({
+                where: { id: reservation.invoiceId },
+                select: {
+                  id: true,
+                  status: true,
+                  amountIdr: true,
+                  milestoneId: true,
+                  client: { select: { workspaceId: true } },
+                  payment: { select: { id: true } },
+                },
+              })
+              .then((row) =>
+                row
+                  ? {
+                      id: row.id,
+                      status: row.status,
+                      amountIdr: row.amountIdr,
+                      milestoneId: row.milestoneId,
+                      workspaceId: row.client.workspaceId,
+                      payment: row.payment,
+                    }
+                  : null,
+              );
           }
         }
 
@@ -311,6 +337,17 @@ export class PaymentsService {
             },
             select: { id: true },
           });
+          await this.proposals.cancelInvoiceCollectionProposalsTx(
+            tx,
+            lockedInvoice.workspaceId,
+            lockedInvoice.id,
+            lockedInvoice.milestoneId,
+          );
+          await this.proposals.ensureSettlementProposalTx(
+            tx,
+            lockedInvoice.workspaceId,
+            lockedInvoice.id,
+          );
         }
       });
     } catch (error) {

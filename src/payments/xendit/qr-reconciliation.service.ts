@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { ProposalsService } from '../../proposals/proposals.service.js';
 import {
   CREATING_STALE_MS,
   deriveRecoveredQrStatus,
@@ -50,6 +51,7 @@ export class QrReconciliationService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly adapter: XenditAdapter,
+    private readonly proposals: ProposalsService,
   ) {}
 
   async runOnce(now: Date = new Date()) {
@@ -297,6 +299,8 @@ export class QrReconciliationService {
             id: true,
             status: true,
             amountIdr: true,
+            milestoneId: true,
+            client: { select: { workspaceId: true } },
             payment: { select: { id: true } },
           },
         });
@@ -434,6 +438,17 @@ export class QrReconciliationService {
           },
           select: { id: true },
         });
+        await this.proposals.cancelInvoiceCollectionProposalsTx(
+          tx,
+          invoice.client.workspaceId,
+          invoice.id,
+          invoice.milestoneId,
+        );
+        await this.proposals.ensureSettlementProposalTx(
+          tx,
+          invoice.client.workspaceId,
+          invoice.id,
+        );
       });
     } catch (error) {
       if (error instanceof LeaseLostError) return;

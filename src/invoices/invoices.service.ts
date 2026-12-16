@@ -17,6 +17,7 @@ import { idrToString, parseIdr } from '../common/helpers/idr.helper.js';
 import { paginate } from '../common/helpers/paginate.helper.js';
 import { deriveMilestoneStatus } from '../milestones/milestone.helper.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { ProposalsService } from '../proposals/proposals.service.js';
 import { WorkspacesService } from '../workspaces/workspaces.service.js';
 import { CreateInvoiceDto } from './dto/create-invoice.dto.js';
 import { QueryInvoicesDto } from './dto/query-invoices.dto.js';
@@ -90,6 +91,7 @@ export class InvoicesService {
     private readonly workspaces: WorkspacesService,
     private readonly config: ConfigService,
     private readonly qrService: QrService,
+    private readonly proposals: ProposalsService,
   ) {}
 
   buildShareUrl(shareToken: string): string {
@@ -218,6 +220,11 @@ export class InvoicesService {
         },
         select: invoiceDetailSelect,
       });
+      await this.proposals.cancelMilestoneProposalsTx(
+        tx,
+        workspace.id,
+        milestone.id,
+      );
       return this.mapInvoiceDetail(invoice);
     });
   }
