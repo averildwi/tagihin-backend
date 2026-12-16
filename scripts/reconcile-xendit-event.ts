@@ -4,6 +4,8 @@ import { PrismaService } from '../src/prisma/prisma.service.js';
 import { FetchXenditTransport } from '../src/payments/xendit/fetch-xendit.transport.js';
 import { QrReconciliationService } from '../src/payments/xendit/qr-reconciliation.service.js';
 import { XenditAdapter } from '../src/payments/xendit/xendit.adapter.js';
+import { ProposalsService } from '../src/proposals/proposals.service.js';
+import { WorkspacesService } from '../src/workspaces/workspaces.service.js';
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -33,7 +35,17 @@ async function main(): Promise<void> {
   });
   const prisma = new PrismaService();
   const adapter = new XenditAdapter(config, new FetchXenditTransport());
-  const reconciliation = new QrReconciliationService(prisma, adapter);
+  // Reconciliation only cancels stale collection proposals and creates settlement review.
+  const proposals = new ProposalsService(
+    prisma,
+    new WorkspacesService(prisma),
+    {} as never,
+  );
+  const reconciliation = new QrReconciliationService(
+    prisma,
+    adapter,
+    proposals,
+  );
   try {
     const result = await reconciliation.reDriveEvent(eventId);
     if (result.processed) {
