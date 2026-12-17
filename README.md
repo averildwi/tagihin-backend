@@ -57,6 +57,53 @@ $ npm run test:e2e
 $ npm run test:cov
 ```
 
+## Docker and automatic deployment
+
+The repository includes a multi-stage `Dockerfile`, `docker-compose.yml`, and the
+`.github/workflows/ci-cd.yml` pipeline.
+
+### Pipeline
+- Pull requests and pushes run lint, unit tests, build, and PostgreSQL e2e tests
+  against a disposable CI database.
+- Pushes to `main` then build and push two GHCR images:
+  - `ghcr.io/<owner>/<repo>:<sha>` and `:latest` (runtime)
+  - `ghcr.io/<owner>/<repo>:<sha>-migrate` and `:latest-migrate` (Prisma migration CLI)
+- After both images are pushed, the deploy job connects over SSH, runs
+  `prisma migrate deploy`, restarts the backend container, and checks the health
+  endpoint.
+
+### Required GitHub secrets
+- `DEPLOY_HOST` — SSH host/IP of the server
+- `DEPLOY_USER` — SSH user allowed to run `docker compose`
+- `DEPLOY_SSH_KEY` — private SSH key for that user
+- `DEPLOY_PATH` — directory on the server containing `.env` and `docker-compose.yml`
+- `DEPLOY_PORT` — optional, defaults to `22`
+- `GHCR_TOKEN` — optional PAT with `read:packages` if the GHCR package is private
+
+### Server preparation
+1. Install Docker Engine with the Compose plugin.
+2. Copy `docker-compose.yml` and create `.env` in `DEPLOY_PATH` with production values
+   (never commit it). Set `NODE_ENV=production`, the real `DATABASE_URL`, provider keys,
+   `PUBLIC_APP_URL`, and the correct `TRUST_PROXY_HOPS` for the reverse proxy.
+3. Put HTTPS/reverse proxy (Caddy/Nginx) in front of `127.0.0.1:3000`.
+   Xendit callbacks must reach NestJS directly over HTTPS, not through the web BFF.
+4. Bind the backend to localhost by default. Override `BACKEND_BIND_ADDRESS` only
+   when the server has a different trusted ingress setup.
+
+Manual Commands on the server:
+
+```bash
+docker compose --profile tools run --rm migrate
+docker compose up -d backend
+```
+
+### Docker environment variables
+The compose file uses these optional variables from the shell or `.env`:
+- `BACKEND_IMAGE` — defaults to `ghcr.io/averildwi/tagihin-backend`
+- `IMAGE_TAG` — defaults to `latest`
+- `BACKEND_BIND_ADDRESS` — defaults to `127.0.0.1`
+- `BACKEND_PORT` — host port exposed on the bind address, defaults to `3000`
+
 ## Deployment
 
 When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
