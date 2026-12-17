@@ -62,6 +62,9 @@ export const proposalSelect = {
   dispatchClaimedAt: true,
   providerEmailId: true,
   createdAt: true,
+  milestone: {
+    select: { agreedDueOn: true },
+  },
   revisions: {
     select: proposalRevisionSelect,
     orderBy: { version: 'desc' },
@@ -123,11 +126,22 @@ function currentRevision(row: ProposalRow): ProposalRevisionRow | null {
 export function mapProposal(row: ProposalRow) {
   const revision = currentRevision(row);
   const dueOn = revision?.dueOn ? formatDateOnly(revision.dueOn) : null;
+  const isIssuance = row.type === 'ISSUE_INVOICE';
+  const hasAgreedDueOn = Boolean(row.milestone?.agreedDueOn);
+  const dueOnSource = !isIssuance
+    ? null
+    : hasAgreedDueOn
+      ? ('AGREED' as const)
+      : dueOn
+        ? ('OWNER' as const)
+        : ('MISSING' as const);
+  const dueOnEditable =
+    row.status === 'PENDING' && isIssuance && !hasAgreedDueOn;
   const canApprove =
     row.status === 'PENDING' &&
     EXECUTABLE_TYPES.has(row.type) &&
     revision !== null &&
-    (row.type !== 'ISSUE_INVOICE' || dueOn !== null);
+    (!isIssuance || dueOn !== null);
 
   return {
     id: row.id,
@@ -139,6 +153,8 @@ export function mapProposal(row: ProposalRow) {
     reason: revision?.reason ?? '',
     facts: revision ? parseFacts(revision.facts) : [],
     dueOn,
+    dueOnSource,
+    dueOnEditable,
     recipientEmail: revision?.recipientEmail ?? null,
     emailSubject: revision?.emailSubject ?? null,
     emailBody: revision?.emailBody ?? null,

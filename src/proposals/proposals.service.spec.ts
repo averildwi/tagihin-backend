@@ -8,7 +8,7 @@ import {
   replaceSharePlaceholder,
   SHARE_URL_PLACEHOLDER,
 } from './proposal.helper.js';
-import { ProposalsService } from './proposals.service.js';
+import { ProposalsService, mapProposal } from './proposals.service.js';
 import { EmailHandoffService } from './email-handoff.service.js';
 
 const milestoneId = '11111111-1111-4111-8111-111111111111';
@@ -48,6 +48,104 @@ describe('proposal helpers', () => {
         'https://tagihin.test/invoices/token',
       ),
     ).toContain('https://tagihin.test/invoices/token');
+  });
+});
+
+describe('Proposal due-date projection', () => {
+  const row = (overrides: Record<string, unknown> = {}) =>
+    ({
+      id: 'proposal-1',
+      workspaceId,
+      milestoneId,
+      invoiceId: null,
+      approvedById: null,
+      approvedAt: null,
+      approvedVersion: null,
+      currentVersion: 1,
+      equivalenceKey: 'eq',
+      type: 'ISSUE_INVOICE',
+      status: 'PENDING',
+      dispatchClaimedAt: null,
+      providerEmailId: null,
+      createdAt: new Date('2026-12-17T02:00:00.000Z'),
+      milestone: { agreedDueOn: null },
+      revisions: [
+        {
+          version: 1,
+          reason: 'Ready',
+          facts: [],
+          eligibilityKey: 'elig',
+          dueOn: null,
+          recipientEmail: 'client@example.test',
+          emailSubject: 'Invoice',
+          emailBody: 'Please pay {{shareUrl}}',
+        },
+      ],
+      ...overrides,
+    }) as unknown as Parameters<typeof mapProposal>[0];
+
+  it('marks issuance without agreed date as missing and editable', () => {
+    expect(mapProposal(row())).toMatchObject({
+      dueOn: null,
+      dueOnSource: 'MISSING',
+      dueOnEditable: true,
+      canApprove: false,
+    });
+  });
+
+  it('marks an owner-entered date as still editable while pending', () => {
+    expect(
+      mapProposal(
+        row({
+          revisions: [
+            {
+              version: 1,
+              reason: 'Ready',
+              facts: [],
+              eligibilityKey: 'elig',
+              dueOn: new Date('2027-01-12T00:00:00.000Z'),
+              recipientEmail: 'client@example.test',
+              emailSubject: 'Invoice',
+              emailBody: 'Please pay {{shareUrl}}',
+            },
+          ],
+        }),
+      ),
+    ).toMatchObject({
+      dueOn: '2027-01-12',
+      dueOnSource: 'OWNER',
+      dueOnEditable: true,
+      canApprove: true,
+    });
+  });
+
+  it('locks an agreed due date and reports non-issuance proposals without a due-date source', () => {
+    expect(
+      mapProposal(
+        row({
+          status: 'EXECUTED',
+          milestone: { agreedDueOn: new Date('2027-01-12T00:00:00.000Z') },
+          revisions: [
+            {
+              version: 1,
+              reason: 'Ready',
+              facts: [],
+              eligibilityKey: 'elig',
+              dueOn: new Date('2027-01-12T00:00:00.000Z'),
+              recipientEmail: 'client@example.test',
+              emailSubject: 'Invoice',
+              emailBody: 'Please pay {{shareUrl}}',
+            },
+          ],
+        }),
+      ),
+    ).toMatchObject({
+      dueOnSource: 'AGREED',
+      dueOnEditable: false,
+    });
+    expect(
+      mapProposal(row({ type: 'SEND_REMINDER', milestoneId: null })),
+    ).toMatchObject({ dueOnSource: null, dueOnEditable: false });
   });
 });
 

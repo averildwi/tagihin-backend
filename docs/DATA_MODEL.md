@@ -388,7 +388,7 @@ model ProjectCost {
 - Use PostgreSQL `BIGINT` for exact whole-rupiah values; serialize them as digit strings in HTTP and JSON snapshots. Validate positive amounts and consistent trigger fields. Date-only fields are calendar dates; comparing readiness, due dates, and promises uses the Asia/Jakarta business day. Derive milestone state from invoice existence, confirmation and the current business day, without a stored readiness enum.
 - Enforce a single payment per invoice in the database. Conditional invoice state transitions, payment write, reminder cancellation and actionable settlement proposal are one transaction. A valid late capture stays an event with `RECONCILIATION_REQUIRED`, not a second `Payment`. Distinguish an identical normalized event replay from a materially different payload using a canonical fingerprint of decision fields, including sorted captures; one provider payment ID still maps to at most one accepted payment globally.
 - Reserve at most one `CREATING`/`ACTIVE`/`UNCONFIRMED` QR attempt per invoice and one equivalent `PENDING`/`APPROVED` proposal per workspace using PostgreSQL partial unique indexes. For P1 also reserve one `PUBLISHED` row per offer series. Keep old provider references; invoice due date is not QR expiry. `verificationFacts` stores the normalized consumed fields needed to reprocess deferred callbacks, never the raw payload. `nextCheckAt` schedules retries without changing event identity.
-- `ProposalRevision` is immutable after creation. Its facts are a validated array of typed evidence references; its eligibility key binds authoritative facts and the effective due date. The proposal's immutable equivalence key uses the agreed date or a missing-date sentinel, never the owner-entered revision date. Persist the dispatch claim and audit atomically with email approval. Serialize handoff and material state writes as specified in the API. Finalize by conditional update with audit; abandoned claims never replay.
+- `ProposalRevision` is immutable after creation. Its facts are a validated array of typed evidence references; its eligibility key binds authoritative facts and the effective due date. The proposal's immutable equivalence key uses the agreed date or a missing-date sentinel, never the owner-entered revision date; a revision may fill or replace an owner-entered date without changing that key. Proposal responses derive `dueOnSource`/`dueOnEditable` from the milestone's agreed date and current revision, keeping locked agreed dates distinct from still-editable owner dates. Issuance revisions store the literal `{{shareUrl}}` placeholder in `emailBody`; handoff substitutes the linked invoice share URL only. Persist the dispatch claim and audit atomically with email approval. Serialize handoff and material state writes as specified in the API. Finalize by conditional update with audit; abandoned claims never replay.
 - P1 `OfferVersion.schedule` is an immutable snapshot matching the public DTO. Acceptance copies its milestone definitions to a new project atomically. Omit P1 models and the `Client.offers`, `Project.offerVersionId`, `Project.offerVersion`, and `Project.costs` fields in the first migration.
 
 ### ER diagram
@@ -411,12 +411,12 @@ User 1 ----- 0..1 Workspace 1 ----- * Client 1 ----- * Project 1 ----- * Milesto
 
 ### Delete behavior
 
-| Entity | onDelete choice | Reason |
-|---|---|---|
-| User, Workspace, Client | Restrict references | Preserve attribution and tenant history. |
-| Project, Milestone, Invoice | Restrict references | Preserve billing terms and issued amounts. |
+| Entity                                           | onDelete choice          | Reason                                        |
+| ------------------------------------------------ | ------------------------ | --------------------------------------------- |
+| User, Workspace, Client                          | Restrict references      | Preserve attribution and tenant history.      |
+| Project, Milestone, Invoice                      | Restrict references      | Preserve billing terms and issued amounts.    |
 | PaymentPromise, QrRequest, PaymentEvent, Payment | Restrict parent deletion | Preserve payment and recommendation evidence. |
-| Proposal, ProposalRevision, AuditEvent | Restrict parent deletion | Preserve reviewed content and decision trail. |
-| OfferVersion and ProjectCost (P1) | Restrict references | Preserve accepted agreement and cost records. |
+| Proposal, ProposalRevision, AuditEvent           | Restrict parent deletion | Preserve reviewed content and decision trail. |
+| OfferVersion and ProjectCost (P1)                | Restrict references      | Preserve accepted agreement and cost records. |
 
 There is no deletion endpoint or soft delete for any entity.

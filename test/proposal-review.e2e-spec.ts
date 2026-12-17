@@ -169,6 +169,8 @@ describe('Proposal review and audit (e2e, real database)', () => {
     expect(created.proposal).toMatchObject({
       version: 1,
       dueOn: null,
+      dueOnSource: 'MISSING',
+      dueOnEditable: true,
       canApprove: false,
     });
 
@@ -199,6 +201,8 @@ describe('Proposal review and audit (e2e, real database)', () => {
       status: 'PENDING',
       version: 2,
       dueOn: '2027-01-12',
+      dueOnSource: 'OWNER',
+      dueOnEditable: true,
       canApprove: true,
       milestoneId: noDate.id,
       reason: 'Milestone is ready to bill',
@@ -246,6 +250,8 @@ describe('Proposal review and audit (e2e, real database)', () => {
       {
         version: 2,
         dueOn: '2027-01-12',
+        dueOnSource: 'OWNER',
+        dueOnEditable: true,
         canApprove: true,
       },
     );
@@ -312,6 +318,27 @@ describe('Proposal review and audit (e2e, real database)', () => {
     });
     if (reminder.status !== 'created') throw new Error('reminder not created');
 
+    const agreedRead = await api(first.token)
+      .get(`/api/proposals/${issue.proposalId}`)
+      .expect(200);
+    expect(
+      (agreedRead.body as { data: Record<string, unknown> }).data,
+    ).toMatchObject({
+      dueOn: '2027-01-12',
+      dueOnSource: 'AGREED',
+      dueOnEditable: false,
+    });
+    const reminderRead = await api(first.token)
+      .get(`/api/proposals/${reminder.proposalId}`)
+      .expect(200);
+    expect(
+      (reminderRead.body as { data: Record<string, unknown> }).data,
+    ).toMatchObject({
+      dueOn: null,
+      dueOnSource: null,
+      dueOnEditable: false,
+    });
+
     await request(http)
       .get(`/api/proposals/${issue.proposalId}`)
       .set('X-Forwarded-For', nextIp())
@@ -351,6 +378,8 @@ describe('Proposal review and audit (e2e, real database)', () => {
       emailSubject: 'Reminder edited',
       emailBody: 'Please pay soon',
       recipientEmail: 'studio@example.test',
+      dueOnSource: null,
+      dueOnEditable: false,
     });
     await api(first.token)
       .get('/api/audit-events?proposalId=' + second.invoice.id)
