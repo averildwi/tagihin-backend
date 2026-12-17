@@ -11,6 +11,10 @@ on:
         description: Jalankan prisma migrate deploy sebelum restart
         type: boolean
         default: true
+      rollback:
+        description: Rollback ke rilis sebelumnya (tanpa build/deploy baru)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,6 +26,7 @@ concurrency:
 jobs:
   build:
     name: Verify + artifact
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.rollback) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -102,7 +107,7 @@ jobs:
   deploy:
     name: deploy sandbox Altare
     needs: build
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !(github.event_name == 'workflow_dispatch' && inputs.rollback)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment:
@@ -146,3 +151,39 @@ jobs:
           set -euo pipefail
           test -f .artifact-dl/tagihin-dist.tgz
           bash scripts/deploy-altare.sh "$SHA" .artifact-dl/tagihin-dist.tgz
+
+  rollback:
+    name: rollback sandbox Altare
+    if: github.event_name == 'workflow_dispatch' && inputs.rollback && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: production
+      url: https://tagihin-api.averil.tech
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare SSH
+        env:
+          ALTARE_SSH_KEY: ${{ secrets.ALTARE_SSH_KEY }}
+          ALTARE_KNOWN_HOSTS: ${{ secrets.ALTARE_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ALTARE_SSH_KEY" ] || [ -z "$ALTARE_KNOWN_HOSTS" ]; then
+            echo "::error::Secret ALTARE_SSH_KEY / ALTARE_KNOWN_HOSTS belum diset"
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          printf '%s\n' "$ALTARE_SSH_KEY" > ~/.ssh/id_altare
+          chmod 600 ~/.ssh/id_altare
+          printf '%s\n' "$ALTARE_KNOWN_HOSTS" > ~/.ssh/known_hosts_altare
+          chmod 600 ~/.ssh/known_hosts_altare
+
+      - name: Rollback
+        env:
+          ALTARE_HOST: ${{ secrets.ALTARE_HOST }}
+          ALTARE_PORT: ${{ secrets.ALTARE_PORT }}
+          ALTARE_USER: ${{ secrets.ALTARE_USER }}
+          ALTARE_SSH_KEY_FILE: /home/runner/.ssh/id_altare
+          ALTARE_KNOWN_HOSTS_FILE: /home/runner/.ssh/known_hosts_altare
+        run: bash scripts/deploy-altare.sh --rollback
