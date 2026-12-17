@@ -1,0 +1,41 @@
+services:
+  backend:
+    image: ${BACKEND_IMAGE:-ghcr.io/averildwi/tagihin-backend}:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      target: runtime
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+    ports:
+      - '${BACKEND_BIND_ADDRESS:-127.0.0.1}:${BACKEND_PORT:-3000}:3000'
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/api').then((res) => process.exit(res.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+
+  migrate:
+    image: ${BACKEND_IMAGE:-ghcr.io/averildwi/tagihin-backend}:${IMAGE_TAG:-latest}-migrate
+    build:
+      context: .
+      target: migrate
+    profiles: ['tools']
+    env_file:
+      - .env
+    command: ['npx', 'prisma', 'migrate', 'deploy']
