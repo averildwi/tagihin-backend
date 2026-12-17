@@ -22,7 +22,7 @@ STATE_DIR="$APP_DIR/.deploy"
 STAGE="$STATE_DIR/staging"
 PREV="$STATE_DIR/previous"
 LOG="$STATE_DIR/deploy.log"
-ITEMS="dist generated prisma package.json package-lock.json"
+ITEMS="dist generated prisma package.json package-lock.json RELEASE"
 
 log() { printf '[%s] %s\n' "$(date -u +%H:%M:%SZ)" "$*" | tee -a "$LOG"; }
 
