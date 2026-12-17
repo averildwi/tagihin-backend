@@ -1,0 +1,148 @@
+name: Deploy Altare
+
+# Jalur deploy untuk sandbox Altare (tanpa Docker).
+# Pipeline Docker di ci-cd.yml dibiarkan utuh untuk VM nanti.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      migrate:
+        description: Jalankan prisma migrate deploy sebelum restart
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-altare-production
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Verify + artifact
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: tagihin_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d tagihin_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/tagihin_test?schema=public
+      NODE_ENV: test
+      PORT: 3000
+      FRONTEND_URL: ''
+      JWT_SECRET: ci-only-jwt-secret-at-least-32-characters-long
+      JWT_EXPIRES_IN: 7d
+      TRUST_PROXY_HOPS: 0
+      PUBLIC_APP_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        # URL dummy: `prisma generate` tidak membuka koneksi database.
+        env:
+          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci
+        run: npx prisma generate
+
+      - name: Apply database migrations
+        run: npx prisma migrate deploy
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm run test
+
+      - name: Build
+        run: npm run build
+
+      - name: E2E tests
+        run: npm run test:e2e
+
+      - name: Package artifact
+        run: |
+          set -euo pipefail
+          rm -rf .artifact
+          mkdir -p .artifact
+          cp -r dist generated prisma .artifact/
+          cp package.json package-lock.json prisma7.config.ts .artifact/
+          printf '%s\n' "$GITHUB_SHA" > .artifact/RELEASE
+          tar -czf tagihin-dist.tgz -C .artifact .
+          echo "artifact : $GITHUB_SHA"
+          echo "size     : $(du -h tagihin-dist.tgz | cut -f1)"
+          echo "sha256   : $(sha256sum tagihin-dist.tgz | cut -d' ' -f1)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tagihin-dist
+          path: tagihin-dist.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    name: deploy sandbox Altare
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: https://tagihin-api.averil.tech
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tagihin-dist
+          path: .artifact-dl
+
+      - name: Prepare SSH
+        env:
+          ALTARE_SSH_KEY: ${{ secrets.ALTARE_SSH_KEY }}
+          ALTARE_KNOWN_HOSTS: ${{ secrets.ALTARE_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ALTARE_SSH_KEY" ] || [ -z "$ALTARE_KNOWN_HOSTS" ]; then
+            echo "::error::Secret ALTARE_SSH_KEY / ALTARE_KNOWN_HOSTS belum diset"
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          printf '%s\n' "$ALTARE_SSH_KEY" > ~/.ssh/id_altare
+          chmod 600 ~/.ssh/id_altare
+          printf '%s\n' "$ALTARE_KNOWN_HOSTS" > ~/.ssh/known_hosts_altare
+          chmod 600 ~/.ssh/known_hosts_altare
+
+      - name: Deploy
+        env:
+          ALTARE_HOST: ${{ secrets.ALTARE_HOST }}
+          ALTARE_PORT: ${{ secrets.ALTARE_PORT }}
+          ALTARE_USER: ${{ secrets.ALTARE_USER }}
+          ALTARE_SSH_KEY_FILE: /home/runner/.ssh/id_altare
+          ALTARE_KNOWN_HOSTS_FILE: /home/runner/.ssh/known_hosts_altare
+          SHA: ${{ github.sha }}
+          RUN_MIGRATIONS: ${{ github.event_name == 'workflow_dispatch' && !inputs.migrate && '0' || '1' }}
+        run: |
+          set -euo pipefail
+          test -f .artifact-dl/tagihin-dist.tgz
+          bash scripts/deploy-altare.sh "$SHA" .artifact-dl/tagihin-dist.tgz
